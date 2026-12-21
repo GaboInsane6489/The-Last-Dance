@@ -32,7 +32,7 @@ El servidor necesita un proceso Node.js persistente que mantenga vivas las conex
 1. En el panel de **Render**, haz clic en **New + → Blueprint**.
 2. Conecta tu repositorio de GitHub (`the-last-dance`).
 3. Render detectará automáticamente el archivo `render.yaml` en la raíz del proyecto, preconfigurando:
-   - **Build Command**: `npm install && npm run build:shared && npm run build:server`
+   - **Build Command**: `npm install --include=dev && npm run build:shared && npm run build:server`
    - **Start Command**: `npm run start:server`
    - **Health Check Path**: `/health`
 4. Crea el servicio y espera a que el build finalice. Anota la URL pública asignada (por ejemplo, `https://tu-servidor.onrender.com`).
@@ -43,7 +43,7 @@ El servidor necesita un proceso Node.js persistente que mantenga vivas las conex
 2. Configura los parámetros del servicio:
    - **Runtime**: `Node`
    - **Root Directory**: *(dejar vacío / raíz del monorepo)*
-   - **Build Command**: `npm install && npm run build:shared && npm run build:server`
+   - **Build Command**: `npm install --include=dev && npm run build:shared && npm run build:server`
    - **Start Command**: `npm run start:server`
    - **Health Check Path**: `/health`
 3. Añade las variables de entorno:
@@ -52,8 +52,8 @@ El servidor necesita un proceso Node.js persistente que mantenga vivas las conex
 
 ### Alternativa: Railway o Fly.io
 
-- **Railway**: conecta el repositorio en raíz del monorepo, define **Build Command** `npm install && npm run build:shared && npm run build:server`, **Start Command** `npm run start:server`, **Healthcheck Path** `/health` y la variable `CORS_ORIGIN`. Railway inyecta `PORT` automáticamente y el servidor escucha en `0.0.0.0`.
-- **Fly.io**: configura un servicio Node que ejecute `npm install && npm run build:shared && npm run build:server` en la imagen y `npm run start:server` como entrypoint, exponiendo `PORT` con chequeo HTTP en `/health`.
+- **Railway**: conecta el repositorio en raíz del monorepo, define **Build Command** `npm install --include=dev && npm run build:shared && npm run build:server`, **Start Command** `npm run start:server`, **Healthcheck Path** `/health` y la variable `CORS_ORIGIN`. Railway inyecta `PORT` automáticamente y el servidor escucha en `0.0.0.0`.
+- **Fly.io**: configura un servicio Node que ejecute `npm install --include=dev && npm run build:shared && npm run build:server` en la imagen y `npm run start:server` como entrypoint, exponiendo `PORT` con chequeo HTTP en `/health`.
 
 ---
 
