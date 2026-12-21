@@ -1,0 +1,24 @@
+{
+  "name": "the-last-dance",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "build:shared": "npm --workspace=@tld/shared run build",
+    "build:server": "npm --workspace=@tld/server run build",
+    "build:client": "npm --workspace=@tld/client run build",
+    "start:server": "node server/dist/index.js",
+    "dev:server": "npm --workspace=@tld/server run dev",
+    "dev:client": "npm --workspace=@tld/client run dev",
+    "dev": "npm run build:shared && concurrently -n SERVER,CLIENT -c yellow,cyan \"npm run dev:server\" \"npm run dev:client\"",
+    "build": "npm run build:shared && npm run build:server && npm run build:client",
+    "typecheck": "npm run build:shared && npm --workspace=@tld/server run typecheck && npm --workspace=@tld/client run typecheck"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
