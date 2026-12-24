@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 24" width="1200" height="24" role="img" aria-label="Section Divider">
+  <defs>
+    <linearGradient id="divGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#00F5FF" stop-opacity="0" />
+      <stop offset="22%" stop-color="#00F5FF" stop-opacity="0.85" />
+      <stop offset="50%" stop-color="#FF2BD6" stop-opacity="1" />
+      <stop offset="78%" stop-color="#39FF14" stop-opacity="0.85" />
+      <stop offset="100%" stop-color="#39FF14" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="nodeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00F5FF" />
+      <stop offset="50%" stop-color="#FF2BD6" />
+      <stop offset="100%" stop-color="#39FF14" />
+    </linearGradient>
+    <filter id="divGlow" x="-20%" y="-150%" width="140%" height="400%">
+      <feGaussianBlur stdDeviation="2.5" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Main horizontal neon beam -->
+  <line x1="20" y1="12" x2="1180" y2="12" stroke="url(#divGrad)" stroke-width="2" filter="url(#divGlow)" />
+
+  <!-- Flanking precision ticks -->
+  <line x1="566" y1="12" x2="580" y2="12" stroke="#00F5FF" stroke-width="3" stroke-linecap="round" />
+  <line x1="620" y1="12" x2="634" y2="12" stroke="#39FF14" stroke-width="3" stroke-linecap="round" />
+
+  <!-- Center glowing geometric diamond node -->
+  <polygon points="600,3 609,12 600,21 591,12" fill="#090B12" stroke="url(#nodeGrad)" stroke-width="2" filter="url(#divGlow)" />
+  <circle cx="600" cy="12" r="2.2" fill="#39FF14" />
+</svg>

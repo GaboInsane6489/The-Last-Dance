@@ -291,6 +291,20 @@ Bitácora concisa de cada corte vertical completado, lo validado en pruebas y lo
 
 ---
 
+## Hito 14.5 — Identidad Visual de GitHub, Logo SVG, Favicon y README Neón
+- **Objetivo**: Dotar al repositorio y al cliente web de una identidad visual coherente de estética neón oscura basada íntegramente en SVG vectoriales propios, eliminando emojis y dejando una presentación profesional en GitHub.
+- **Qué se construyó**:
+  - **Assets SVG de identidad (`docs/assets/`)**: banner principal (`banner.svg`), separador neón (`divider.svg`), set de iconos vectoriales de 20px (`docs/assets/icons/`: `play`, `parkour`, `controls`, `stack`, `deploy`, `coop`, `license`) y favicon vectorial para el cliente web.
+  - **Rediseño completo de `README.md`**: cabecera centrada con banner SVG, badges `shields.io` (`for-the-badge` / `flat-square` con fondo `#0D1117` y acentos neón), navegación rápida, encabezados con iconos SVG, enlaces en vivo a Vercel y Render, tabla de características actualizada hasta Hito 14 y controles completos incluyendo armas (`1/2`, `R`).
+  - **Licencia y documentación viva (`LICENSE`, `docs/MILESTONES_LOG.md`, `docs/ROADMAP.md`)**: actualización del titular de la Licencia MIT (`Copyright (c) 2026 GaboInsane6489 / The Last Dance`) y registro formal de Hito 14.5 manteniendo Hito 15 como siguiente objetivo.
+- **Qué se validó**:
+  - Verificación de ausencia total de emojis y de etiquetas `<svg>` inline en `README.md`.
+  - Coherencia de rutas a `docs/assets/`, badges en vivo (Vercel y Render `/health`), enlaces internos y detección limpia de Licencia MIT en GitHub.
+- **Ajustes clave**:
+  - Referenciar todos los gráficos mediante `<img src="docs/assets/..." />` y badges SVG garantiza renderizado limpio en GitHub sin depender de emojis de sistema ni sanitización de `<svg>` inline.
+
+---
+
 ## Plantilla para Futuros Hitos (Hito 15+)
 
 ```markdown

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="The Last Dance Favicon">
+  <defs>
+    <linearGradient id="favBorder" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00F5FF" />
+      <stop offset="100%" stop-color="#FF2BD6" />
+    </linearGradient>
+  </defs>
+
+  <!-- Bold dark plate -->
+  <rect x="3" y="3" width="58" height="58" rx="14" fill="#090B12" stroke="url(#favBorder)" stroke-width="3.5" />
+
+  <!-- High-contrast crosshair ticks -->
+  <g stroke-linecap="round" stroke-width="3.5">
+    <line x1="32" y1="8" x2="32" y2="15" stroke="#00F5FF" />
+    <line x1="32" y1="49" x2="32" y2="56" stroke="#FF2BD6" />
+    <line x1="8" y1="32" x2="15" y2="32" stroke="#00F5FF" />
+    <line x1="49" y1="32" x2="56" y2="32" stroke="#FF2BD6" />
+  </g>
+
+  <!-- Bold upward double-chevron -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="17,33 32,17 47,33" stroke="#00F5FF" stroke-width="5.5" />
+    <polyline points="20,44 32,31 44,44" stroke="#FF2BD6" stroke-width="5" />
+  </g>
+
+  <!-- Acid-green core dot -->
+  <circle cx="32" cy="45" r="3.5" fill="#39FF14" />
+</svg>

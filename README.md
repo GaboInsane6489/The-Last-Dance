@@ -1,95 +1,145 @@
-# The Last Dance
+<div align="center">
 
-**The Last Dance** es un juego **3D en primera persona cooperativo de 1 a 4 jugadores en navegador**, inspirado en la agilidad vertical de *Dying Light*. Está construido bajo filosofía *graybox* con foco estricto en **jugabilidad, parkour fluido y cooperación en tiempo real**, usando Three.js, React, TypeScript y un servidor autoritativo en Node.js + Socket.io.
+<img src="docs/assets/banner.svg" alt="The Last Dance — 3D First-Person Co-op" width="100%" />
 
----
+<p>
+  <em>Juego 3D en primera persona cooperativo (1–4 jugadores) en el navegador, enfocado en parkour ágil, combate táctico y progresión por escenarios.</em>
+</p>
 
-## Características Implementadas (Hitos 1 – 12)
+<p>
+  <a href="https://the-last-dance-ruddy.vercel.app/">
+    <img src="https://img.shields.io/badge/JUGAR_EN_VIVO-VERCEL-00F0FF?style=for-the-badge&logo=vercel&logoColor=00F0FF&labelColor=0D1117" alt="Live on Vercel" />
+  </a>
+  <a href="https://the-last-dance-server.onrender.com/health">
+    <img src="https://img.shields.io/badge/API_HEALTH-RENDER-39FF14?style=for-the-badge&logo=render&logoColor=39FF14&labelColor=0D1117" alt="API Health on Render" />
+  </a>
+</p>
 
-- **Parkour y movilidad fluida**: *auto-climb* sobre obstáculos bajos (`<= 1.15 m`), *High Ledge Grab* aéreo (`~2.2–2.5 m` tras un salto), *Slide* (`C` / `Ctrl`), *Vault* (`Shift + Espacio`) y sistema de **stamina local** de respuesta instantánea.
-- **Combate melee táctico**: ataque rápido (`light`) y Patada (`kick`) con cooldowns independientes, validación autoritativa en servidor, *hitmarker* en mira, números de daño flotantes, empuje y aturdimiento.
-- **Enemigos e IA autoritativa (`10 Hz`)**: enfrentamientos contra infectados ágiles (`runner`) y pesados resistentes al empuje (`brute`), con plataformas de inicio elevadas seguras en cada escenario.
-- **Campaña progresiva de 5 escenarios**:
-  1. *Patio Vertical* (`scene_1`)
-  2. *Azoteas al Atardecer* (`scene_2`)
-  3. *Torre de Extracción* (`scene_3`)
-  4. *Estacionamiento Subterráneo* (`scene_4`)
-  5. *Puente de Evacuación* (`scene_5`, Extracción Final → Victoria)
-- **Motor de microobjetivos reutilizable**: `eliminate_enemies`, `collect_items` y `hold_zone`, evaluados autoritativamente en servidor con balizas verticales de navegación y desbloqueo sincronizado de portales.
-- **Cooperativo 1J–4J y *drop-in* seguro**: Lobby pre-partida con Host (y transferencia automática), invitación directa mediante enlace `?room=CODIGO`, entrada en partida en curso sin reiniciar enemigos dañados y **escalado dinámico de dificultad** (`1J` a `4J`).
-- **Economía de sesión y recompensas**: cajas de suministros doradas con apertura automática por proximidad (`1.7 m`), moneda de sesión (`credits`), potenciador de daño (`+25%`) y bonus de cierre de escenario (*Sin Caídas*, *Velocidad* y *Todas las Cajas*).
-- **Tienda de Sesión (`B`) y botiquín portátil (`Q`)**: compras autoritativas sin doble gasto (`medkit_pack`, `damage_tonic`, `stamina_tonic`, `boots_upgrade`) e inventario portátil de botiquines (`+45 HP`).
-- **Panel de Opciones (`O`)**: 5 micro-pestañas (*Controles*, *Audio*, *Video*, *Estadísticas* y *Sistema*) con persistencia defensiva en `localStorage`.
-- **Audio procedural Web Audio API**: efectos sintetizados en tiempo real (combate, parkour, objetivos, cajas, bonus y botiquines) sin depender de assets externos.
-- **Documentación viva**: arquitectura, bitácora de hitos, hoja de ruta y metodología mantenidas en [`docs/`](docs/).
+<p>
+  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white&labelColor=0D1117" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Three.js-00F0FF?style=flat-square&logo=threedotjs&logoColor=00F0FF&labelColor=0D1117" alt="Three.js" />
+  <img src="https://img.shields.io/badge/Socket.io-BC13FE?style=flat-square&logo=socketdotio&logoColor=white&labelColor=0D1117" alt="Socket.io" />
+  <img src="https://img.shields.io/badge/React-61DAFB?style=flat-square&logo=react&logoColor=61DAFB&labelColor=0D1117" alt="React" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-39FF14?style=flat-square&labelColor=0D1117" alt="License: MIT" />
+  </a>
+</p>
 
----
+<p>
+  <a href="#jugar-ahora">Jugar Ahora</a> &middot;
+  <a href="#características-principales">Características</a> &middot;
+  <a href="#controles">Controles</a> &middot;
+  <a href="#arquitectura-del-monorepo">Arquitectura</a> &middot;
+  <a href="#ejecución-local">Ejecución Local</a> &middot;
+  <a href="#documentación">Documentación</a> &middot;
+  <a href="#licencia">Licencia</a>
+</p>
 
-## Controles
+</div>
 
-| Tecla / Entrada | Acción |
+<p align="center"><img src="docs/assets/divider.svg" alt="" width="100%" /></p>
+
+<h2><img src="docs/assets/icons/play.svg" width="20" height="20" align="absmiddle" alt="" /> Jugar Ahora</h2>
+
+- **Cliente Web (Vercel):** [https://the-last-dance-ruddy.vercel.app/](https://the-last-dance-ruddy.vercel.app/)
+- **Estado del Servidor (Render Health):** [https://the-last-dance-server.onrender.com/health](https://the-last-dance-server.onrender.com/health)
+
+Cómo jugar en cooperativo en 3 pasos:
+
+1. Abre el cliente web en tu navegador, elige tu nombre y crea una sala nueva desde el **Lobby**.
+2. Copia el enlace directo de invitación (`?room=CODIGO`) y compártelo con hasta **3 amigos** (máximo 4 jugadores por sala).
+3. Marca tu estado como **Listo**, selecciona cualquiera de los 5 escenarios y presiona **Iniciar partida** (solo Host).
+
+> **Nota sobre arranque en frío:** El backend está desplegado en el plan gratuito de Render. Si la instancia estaba en reposo, la primera conexión puede tardar entre **30 y 50 segundos** mientras despierta el servidor.
+
+<p align="center"><img src="docs/assets/divider.svg" alt="" width="100%" /></p>
+
+<h2><img src="docs/assets/icons/parkour.svg" width="20" height="20" align="absmiddle" alt="" /> Características Principales</h2>
+
+| Pilar | Sistemas Implementados (Hitos 1 – 14) |
 | :--- | :--- |
-| `W A S D` | Moverse |
+| **Parkour y Movilidad** | *Auto-Climb* automático en obstáculos `<= 1.15m`, *High Ledge Grab* aéreo (`~2.2–2.5m`), *Slide* (`C` / `Ctrl`), *Vault* (`Shift + Espacio`) y sistema de **stamina local** de respuesta instantánea. |
+| **Combate y Arsenal** | Golpe rápido (`Clic Izq` / `F`), Patada con empuje y aturdimiento (`Clic Der` / `E`), **Pistola Táctica hitscan** con multiplicador *headshot* `x1.5`, recarga `R`, trazadores multijugador y oclusión estricta contra paredes AABB. |
+| **Cooperativo 1–4 Jugadores** | Lobby pre-partida con Host y transferencia automática, invitación directa por enlace `?room=CODIGO`, entrada *drop-in* segura sobre plataforma elevada y **escalado dinámico de dificultad** (`1x`–`1.45x`). |
+| **5 Escenarios y Microobjetivos** | Campaña progresiva: *Patio Vertical*, *Azoteas al Atardecer*, *Torre de Extracción*, *Estacionamiento Subterráneo* y *Puente de Evacuación*; objetivos declarativos `eliminate_enemies`, `collect_items` y `hold_zone`. |
+| **Economía, Tienda y Opciones** | Cajas de suministros doradas, créditos de sesión (`₡`), bonus de cierre de escenario, **Tienda de Sesión (`B`)**, botiquín portátil (`Q`) y panel de **Opciones (`O`)** con 5 micro-pestañas persistidas en `localStorage`. |
+| **Audio Procedural y Feedback** | Síntesis de audio en tiempo real mediante **Web Audio API** sin archivos externos, *hitmarker* SVG en mira, números de daño flotantes 3D y balizas verticales de navegación. |
+
+<p align="center"><img src="docs/assets/divider.svg" alt="" width="100%" /></p>
+
+<h2><img src="docs/assets/icons/controls.svg" width="20" height="20" align="absmiddle" alt="" /> Controles</h2>
+
+| Entrada | Acción |
+| :--- | :--- |
+| `W A S D` | Movimiento direccional |
 | `Shift` | Correr (*Sprint*, consume stamina) |
 | `Espacio` | Saltar / *High Ledge Grab* (`Shift + Espacio` para *Vault*) |
 | `C` / `Ctrl` | Deslizamiento (*Slide*) |
-| `Clic Izq` / `F` | Golpe rápido (`light`) |
-| `Clic Der` / `E` | Patada (`kick`, alto empuje y aturdimiento) |
+| `Clic Izq` / `F` | Golpe rápido (*melee*) o disparo (*Pistola equipada*) |
+| `Clic Der` / `E` | Patada (*kick*, alto empuje y aturdimiento) |
+| `1` / `2` | Cambiar arma (`1`: Cuerpo a cuerpo, `2`: Pistola Táctica) |
+| `R` | Recargar Pistola Táctica |
 | `Q` | Usar botiquín portátil (`+45 HP`) |
 | `B` | Abrir / cerrar Tienda de Sesión |
-| `O` | Abrir / cerrar panel de Opciones |
+| `O` | Abrir / cerrar panel de Opciones (5 micro-pestañas) |
 | `H` | Mostrar / ocultar leyenda rápida de controles |
-| `Esc` | Liberar cursor / cerrar overlays |
+| `Esc` | Liberar cursor / cerrar paneles activos |
 
----
+<p align="center"><img src="docs/assets/divider.svg" alt="" width="100%" /></p>
 
-## Estructura del Monorepo
+<h2><img src="docs/assets/icons/stack.svg" width="20" height="20" align="absmiddle" alt="" /> Arquitectura del Monorepo</h2>
 
-El proyecto utiliza **npm workspaces** organizados en tres paquetes y documentación viva:
+El proyecto utiliza **npm workspaces** con separación estricta entre el motor 3D, la capa de interfaz y la simulación autoritativa del servidor:
 
 ```text
 TheLastDance/
-├── shared/   (@tld/shared)  → Contratos TypeScript, constantes de balance y escenarios (LEVELS)
-├── server/   (@tld/server)  → Servidor autoritativo Node.js + Express + Socket.io (10 Hz)
-├── client/   (@tld/client)  → Motor 3D Three.js, físicas locales, Web Audio y UI React (Lobby/HUD)
-└── docs/                    → Documentación viva, guía de despliegue y hoja de ruta
+├── shared/   (@tld/shared)  -> Contratos TypeScript, constantes de balance, armas y 5 escenarios (LEVELS)
+├── server/   (@tld/server)  -> Servidor autoritativo Node.js + Express + Socket.io (tick loop a 10 Hz)
+├── client/   (@tld/client)  -> Vite + Three.js puro (motor 3D/físicas/audio) + React/Tailwind (Lobby y HUD)
+└── docs/                    -> Documentación viva, guía de despliegue, hoja de ruta y assets SVG
 ```
 
----
+- **`shared/` (`@tld/shared`)**: Fuente única de verdad para tipos de red, catálogo de tienda, estadísticas de armas, escalado cooperativo y geometría AABB de niveles.
+- **`server/` (`@tld/server`)**: Simulación autoritativa de salas, IA enemiga (`10 Hz`), raycast hitscan AABB, economía de sesión, microobjetivos y sincronización de estado.
+- **`client/` (`@tld/client`)**: Motor Three.js puro desacoplado de React; `App.tsx` gestiona únicamente Lobby, HUD, Tienda y Opciones a través de `SessionController`.
+- **`docs/`**: Documentación técnica viva, bitácora de hitos, metodología, guía de despliegue y recursos gráficos vectoriales.
 
-## Ejecución Local Rápida
+<p align="center"><img src="docs/assets/divider.svg" alt="" width="100%" /></p>
 
-Requiere **Node.js 20+** y npm. En Windows PowerShell:
+<h2><img src="docs/assets/icons/deploy.svg" width="20" height="20" align="absmiddle" alt="" /> Ejecución Local</h2>
+
+Requiere **Node.js 20+** y npm. Desde la raíz del repositorio en Windows PowerShell:
 
 ```powershell
 # 1. Instalar dependencias de todos los workspaces
 npm.cmd install
 
-# 2. Iniciar servidor (puerto 3001) y cliente Vite (puerto 5173) en paralelo
+# 2. Levantar servidor (puerto 3001) y cliente Vite (puerto 5173) en paralelo
 npm.cmd run dev
 
-# 3. Verificación estricta de tipos (shared + server + client)
+# 3. Verificación estricta de tipos en shared, server y client
 npm.cmd run typecheck
 
 # 4. Compilación de producción completa
 npm.cmd run build
 ```
 
-> En macOS o Linux, ejecuta los mismos comandos usando `npm` en lugar de `npm.cmd`.
+> En macOS o Linux, ejecuta los mismos comandos usando `npm` en lugar de `npm.cmd`. Para configurar el despliegue separado en Render y Vercel, consulta [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
-Una vez levantado el entorno local, abre `http://localhost:5173` en tu navegador (puedes abrir varias pestañas o compartir `?room=CODIGO` en tu red local).
+<p align="center"><img src="docs/assets/divider.svg" alt="" width="100%" /></p>
 
----
+<h2><img src="docs/assets/icons/coop.svg" width="20" height="20" align="absmiddle" alt="" /> Documentación</h2>
 
-## Documentación y Despliegue
+| Documento | Contenido |
+| :--- | :--- |
+| [`docs/ARCHITECTURE_AND_LOGIC.md`](docs/ARCHITECTURE_AND_LOGIC.md) | Arquitectura del monorepo, protocolo Socket.io, físicas, combate y constantes de balance |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | Hoja de ruta incremental de cortes verticales (Hitos 1 – 22) |
+| [`docs/MILESTONES_LOG.md`](docs/MILESTONES_LOG.md) | Registro histórico detallado de cada hito completado y validado |
+| [`docs/METHODOLOGY.md`](docs/METHODOLOGY.md) | Metodología de desarrollo, compuertas de calidad y reglas del proyecto |
+| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Guía paso a paso de despliegue en producción (GitHub + Render + Vercel) |
 
-- **Guía de Despliegue en Producción (GitHub + Render + Vercel)**: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
-- **Arquitectura, Red y Constantes de Balance**: [`docs/ARCHITECTURE_AND_LOGIC.md`](docs/ARCHITECTURE_AND_LOGIC.md)
-- **Hoja de Ruta (Roadmap)**: [`docs/ROADMAP.md`](docs/ROADMAP.md)
-- **Registro Histórico de Hitos**: [`docs/MILESTONES_LOG.md`](docs/MILESTONES_LOG.md)
+<p align="center"><img src="docs/assets/divider.svg" alt="" width="100%" /></p>
 
----
+<h2><img src="docs/assets/icons/license.svg" width="20" height="20" align="absmiddle" alt="" /> Licencia</h2>
 
-## Licencia
-
-Este proyecto se distribuye bajo la **Licencia MIT**. Consulta el archivo [`LICENSE`](LICENSE) para más detalles.
+Distribuido bajo la **Licencia MIT** (`Copyright (c) 2026 GaboInsane6489 / The Last Dance`). Consulta el archivo [`LICENSE`](LICENSE) para el texto completo.
