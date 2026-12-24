@@ -10,19 +10,89 @@ export type EnemyKind = 'runner' | 'brute';
 
 export type AttackType = 'light' | 'kick';
 
-export type WeaponId = 'melee' | 'pistol';
+export type FirearmId = 'pistol' | 'shotgun' | 'smg';
 
-export const PISTOL_STATS = {
-  damage: 45,
-  fireCooldownMs: 320,
-  range: 28,
-  magSize: 12,
-  reserveMax: 48,
-  initialReserve: 24,
-  ammoPackAmount: 24,
-  reloadDurationMs: 1350,
-  headshotMultiplier: 1.5,
-} as const;
+export type WeaponId = 'melee' | FirearmId;
+
+export interface FirearmStats {
+  damage: number;
+  fireCooldownMs: number;
+  range: number;
+  magSize: number;
+  reserveMax: number;
+  initialReserve: number;
+  ammoPackAmount: number;
+  reloadDurationMs: number;
+  pellets: number;
+  spreadRad: number;
+  headshotMultiplier: number;
+  automatic: boolean;
+  knockbackDist: number;
+}
+
+export const WEAPON_STATS: Record<FirearmId, FirearmStats> = {
+  pistol: {
+    damage: 45,
+    fireCooldownMs: 320,
+    range: 28,
+    magSize: 12,
+    reserveMax: 48,
+    initialReserve: 24,
+    ammoPackAmount: 24,
+    reloadDurationMs: 1350,
+    pellets: 1,
+    spreadRad: 0,
+    headshotMultiplier: 1.5,
+    automatic: false,
+    knockbackDist: 0,
+  },
+  shotgun: {
+    damage: 22,
+    fireCooldownMs: 850,
+    range: 14,
+    magSize: 6,
+    reserveMax: 24,
+    initialReserve: 12,
+    ammoPackAmount: 12,
+    reloadDurationMs: 1900,
+    pellets: 6,
+    spreadRad: 0.085,
+    headshotMultiplier: 1.25,
+    automatic: false,
+    knockbackDist: 1.5,
+  },
+  smg: {
+    damage: 20,
+    fireCooldownMs: 110,
+    range: 26,
+    magSize: 28,
+    reserveMax: 112,
+    initialReserve: 56,
+    ammoPackAmount: 56,
+    reloadDurationMs: 1650,
+    pellets: 1,
+    spreadRad: 0.028,
+    headshotMultiplier: 1.4,
+    automatic: true,
+    knockbackDist: 0,
+  },
+};
+
+export const PISTOL_STATS = WEAPON_STATS.pistol;
+
+export type WeaponAmmoState = Record<FirearmId, { inMag: number; reserve: number }>;
+
+export function isFirearm(w: WeaponId): w is FirearmId {
+  return w !== 'melee';
+}
+
+export function createEmptyWeaponAmmo(): WeaponAmmoState {
+  return {
+    pistol: { inMag: 0, reserve: 0 },
+    shotgun: { inMag: 0, reserve: 0 },
+    smg: { inMag: 0, reserve: 0 },
+  };
+}
 
 export type RoomPhase = 'lobby' | 'playing' | 'victory';
 
@@ -41,7 +111,11 @@ export type ShopItemId =
   | 'stamina_tonic'
   | 'boots_upgrade'
   | 'pistol'
-  | 'ammo_pack';
+  | 'ammo_pack'
+  | 'shotgun'
+  | 'shotgun_ammo'
+  | 'smg'
+  | 'smg_ammo';
 
 export interface ShopItemDefinition {
   id: ShopItemId;
@@ -81,10 +155,9 @@ export interface PlayerState {
   staminaBoostRemainingMs: number;
   inventory: PlayerInventory;
   meleeUpgradeLevel: number;
+  ownedWeapons: WeaponId[];
   equippedWeapon: WeaponId;
-  ownsPistol: boolean;
-  pistolAmmoInMag: number;
-  pistolReserveAmmo: number;
+  weaponAmmo: WeaponAmmoState;
   isReloading: boolean;
   stats: PlayerMatchStats;
 }
@@ -146,10 +219,9 @@ export interface PlayerTickSync {
   staminaBoostRemainingMs: number;
   medkits: number;
   meleeUpgradeLevel: number;
+  ownedWeapons: WeaponId[];
   equippedWeapon: WeaponId;
-  ownsPistol: boolean;
-  pistolAmmoInMag: number;
-  pistolReserveAmmo: number;
+  weaponAmmo: WeaponAmmoState;
   isReloading: boolean;
 }
 
@@ -256,12 +328,17 @@ export interface PlayerShootPayload {
   direction: Vec3;
 }
 
-export interface ShotFiredEvent {
-  shooterId: string;
-  origin: Vec3;
+export interface ShotHitInfo {
   hitPoint: Vec3;
   hitEnemyId: string | null;
   isHeadshot: boolean;
+}
+
+export interface ShotFiredEvent {
+  shooterId: string;
+  weaponId: FirearmId;
+  origin: Vec3;
+  hits: ShotHitInfo[];
 }
 
 export interface PlayerMovedEvent {
@@ -308,7 +385,7 @@ export interface PlayerRespawnedEvent {
 export interface EnemyHitEvent {
   enemyId: string;
   attackerId: string;
-  attackType: AttackType | 'pistol';
+  attackType: AttackType | FirearmId;
   hp: number;
   killed: boolean;
   position: Vec3;
@@ -517,6 +594,32 @@ export const SHOP_ITEMS: Record<ShopItemId, ShopItemDefinition> = {
     name: 'Caja de Munición (+24)',
     description: 'Añade +24 balas a la reserva de la Pistola (máx. 48).',
     cost: 35,
+  },
+  shotgun: {
+    id: 'shotgun',
+    name: 'Escopeta Táctica',
+    description: 'Desbloquea arma [3] (6 perdigones, alto daño cercano, 6/12 balas).',
+    cost: 95,
+    maxStack: 1,
+  },
+  shotgun_ammo: {
+    id: 'shotgun_ammo',
+    name: 'Cartuchos Escopeta (+12)',
+    description: 'Añade +12 cartuchos a la reserva de la Escopeta (máx. 24).',
+    cost: 40,
+  },
+  smg: {
+    id: 'smg',
+    name: 'Rifle / SMG',
+    description: 'Desbloquea arma [4] automática de alta cadencia (28/56 balas).',
+    cost: 115,
+    maxStack: 1,
+  },
+  smg_ammo: {
+    id: 'smg_ammo',
+    name: 'Cargador SMG (+56)',
+    description: 'Añade +56 balas a la reserva del SMG (máx. 112).',
+    cost: 40,
   },
 };
 

@@ -5,13 +5,22 @@ import {
   PLAYER_KICK_COOLDOWN_MS,
   PLAYER_RESPAWN_MS,
   SHOP_MEDKIT_MAX,
+  isFirearm,
   type SceneId,
+  type WeaponId,
 } from '@tld/shared';
 import { SessionController, type HudSnapshot } from '../game/sessionController.js';
 import { OptionsModal } from './OptionsModal.js';
 import { ShopModal } from './ShopModal.js';
 
 const LEVEL_LIST = Object.values(LEVELS);
+
+const WEAPON_SLOTS: Array<{ id: WeaponId; key: string; label: string }> = [
+  { id: 'melee', key: '1', label: 'Melee' },
+  { id: 'pistol', key: '2', label: 'Pistola' },
+  { id: 'shotgun', key: '3', label: 'Escopeta' },
+  { id: 'smg', key: '4', label: 'SMG' },
+];
 
 function createDefaultName(): string {
   const num = Math.floor(100 + Math.random() * 900);
@@ -153,7 +162,7 @@ export function App() {
             <div>
               <div className="flex items-center justify-between">
                 <h1 className="text-xl font-bold tracking-tight text-white">
-                  The Last Dance — Hito 14
+                  The Last Dance — Hito 15
                 </h1>
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
@@ -656,32 +665,33 @@ export function App() {
 
           {/* Widget de Arma & Munición + Leyenda compacta de controles (inferior derecha) */}
           {hud.phase === 'playing' && (
-            <div className="pointer-events-none fixed bottom-5 right-5 z-10 flex flex-col items-end gap-2 max-w-xs">
-              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/80 px-3.5 py-2.5 backdrop-blur-sm space-y-1.5 min-w-[210px]">
-                <div className="flex items-center justify-end gap-1.5 text-xs">
-                  <span
-                    className={`rounded-md px-2 py-0.5 font-mono font-semibold ${
-                      hud.equippedWeapon === 'melee'
+            <div className="pointer-events-none fixed bottom-5 right-5 z-10 flex flex-col items-end gap-2 max-w-sm">
+              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/80 px-3.5 py-2.5 backdrop-blur-sm space-y-1.5 min-w-[220px]">
+                <div className="flex flex-wrap items-center justify-end gap-1.5 text-xs">
+                  {WEAPON_SLOTS.filter((slot) =>
+                    hud.ownedWeapons.includes(slot.id)
+                  ).map((slot) => {
+                    const isEquipped = hud.equippedWeapon === slot.id;
+                    const activeClass =
+                      slot.id === 'melee'
                         ? 'border border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
-                        : 'border border-zinc-800 bg-zinc-900/80 text-zinc-400'
-                    }`}
-                  >
-                    [1] Melee
-                  </span>
-                  {hud.ownsPistol && (
-                    <span
-                      className={`rounded-md px-2 py-0.5 font-mono font-semibold ${
-                        hud.equippedWeapon === 'pistol'
-                          ? 'border border-amber-400/60 bg-amber-500/20 text-amber-200'
-                          : 'border border-zinc-800 bg-zinc-900/80 text-zinc-400'
-                      }`}
-                    >
-                      [2] Pistola
-                    </span>
-                  )}
+                        : 'border border-amber-400/60 bg-amber-500/20 text-amber-200';
+                    return (
+                      <span
+                        key={slot.id}
+                        className={`rounded-md px-2 py-0.5 font-mono font-semibold ${
+                          isEquipped
+                            ? activeClass
+                            : 'border border-zinc-800 bg-zinc-900/80 text-zinc-400'
+                        }`}
+                      >
+                        [{slot.key}] {slot.label}
+                      </span>
+                    );
+                  })}
                 </div>
 
-                {hud.ownsPistol && (
+                {isFirearm(hud.equippedWeapon) && (
                   <div className="flex items-center justify-between text-xs border-t border-zinc-800/80 pt-1.5">
                     <span className="text-[11px] uppercase tracking-wider text-zinc-400">
                       Munición
@@ -693,15 +703,15 @@ export function App() {
                     ) : (
                       <span
                         className={`font-mono text-sm font-bold ${
-                          hud.pistolAmmoInMag === 0
+                          hud.weaponAmmo[hud.equippedWeapon].inMag === 0
                             ? 'text-rose-400'
                             : 'text-white'
                         }`}
                       >
-                        {hud.pistolAmmoInMag}{' '}
+                        {hud.weaponAmmo[hud.equippedWeapon].inMag}{' '}
                         <span className="text-zinc-500">/</span>{' '}
                         <span className="text-zinc-300">
-                          {hud.pistolReserveAmmo}
+                          {hud.weaponAmmo[hud.equippedWeapon].reserve}
                         </span>
                       </span>
                     )}
@@ -725,7 +735,7 @@ export function App() {
                     <span className="font-mono font-semibold text-white">Clic Der / E</span> Patada
                   </p>
                   <p>
-                    <span className="font-mono font-semibold text-white">1/2</span> Cambiar arma ·{' '}
+                    <span className="font-mono font-semibold text-white">1-4 / Rueda</span> Cambiar arma ·{' '}
                     <span className="font-mono font-semibold text-white">R</span> Recargar
                   </p>
                   <p>
@@ -974,8 +984,8 @@ export function App() {
           credits={hud.credits}
           medkits={hud.medkits}
           meleeUpgradeLevel={hud.meleeUpgradeLevel}
-          ownsPistol={hud.ownsPistol}
-          pistolReserveAmmo={hud.pistolReserveAmmo}
+          ownedWeapons={hud.ownedWeapons}
+          weaponAmmo={hud.weaponAmmo}
           damageBoostRemainingMs={hud.damageBoostRemainingMs}
           staminaBoostRemainingMs={hud.staminaBoostRemainingMs}
           onBuy={(itemId) => controllerRef.current?.buyShopItem(itemId)}

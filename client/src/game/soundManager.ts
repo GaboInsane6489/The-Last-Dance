@@ -679,6 +679,95 @@ export class SoundManager {
     });
   }
 
+  playShotgunShot(volumeScale = 1): void {
+    this.withAudio((ctx, dest) => {
+      const now = ctx.currentTime;
+      const vol = Math.max(0.1, Math.min(1, volumeScale));
+
+      // Deep heavy sub-bass boom
+      const sub = ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(125, now);
+      sub.frequency.exponentialRampToValueAtTime(30, now + 0.22);
+
+      const subGain = ctx.createGain();
+      subGain.gain.setValueAtTime(0.78 * vol, now);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+
+      sub.connect(subGain).connect(dest);
+      sub.start(now);
+      sub.stop(now + 0.25);
+
+      // Mid-low blast punch
+      const punch = ctx.createOscillator();
+      punch.type = 'triangle';
+      punch.frequency.setValueAtTime(175, now);
+      punch.frequency.exponentialRampToValueAtTime(45, now + 0.14);
+
+      const punchGain = ctx.createGain();
+      punchGain.gain.setValueAtTime(0.45 * vol, now);
+      punchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+
+      punch.connect(punchGain).connect(dest);
+      punch.start(now);
+      punch.stop(now + 0.16);
+
+      // Wide filtered noise blast + tail
+      const blast = ctx.createBufferSource();
+      blast.buffer = this.createNoiseBuffer(ctx, 0.24);
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1050, now);
+      filter.frequency.exponentialRampToValueAtTime(240, now + 0.24);
+      filter.Q.value = 0.7;
+
+      const blastGain = ctx.createGain();
+      blastGain.gain.setValueAtTime(0.68 * vol, now);
+      blastGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+
+      blast.connect(filter).connect(blastGain).connect(dest);
+      blast.start(now);
+    });
+  }
+
+  playSmgShot(volumeScale = 1): void {
+    this.withAudio((ctx, dest) => {
+      const now = ctx.currentTime;
+      const vol = Math.max(0.1, Math.min(1, volumeScale));
+
+      // Tight, crisp, low-fatigue rapid pop
+      const pop = ctx.createOscillator();
+      pop.type = 'triangle';
+      pop.frequency.setValueAtTime(265, now);
+      pop.frequency.exponentialRampToValueAtTime(78, now + 0.055);
+
+      const popGain = ctx.createGain();
+      popGain.gain.setValueAtTime(0.36 * vol, now);
+      popGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+
+      pop.connect(popGain).connect(dest);
+      pop.start(now);
+      pop.stop(now + 0.065);
+
+      const snap = ctx.createBufferSource();
+      snap.buffer = this.createNoiseBuffer(ctx, 0.048);
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(2600, now);
+      filter.frequency.exponentialRampToValueAtTime(1050, now + 0.048);
+      filter.Q.value = 1.1;
+
+      const snapGain = ctx.createGain();
+      snapGain.gain.setValueAtTime(0.34 * vol, now);
+      snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.048);
+
+      snap.connect(filter).connect(snapGain).connect(dest);
+      snap.start(now);
+    });
+  }
+
   playPistolEmpty(): void {
     this.withAudio((ctx, dest) => {
       const now = ctx.currentTime;

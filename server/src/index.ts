@@ -228,8 +228,8 @@ io.on('connection', (socket) => {
     if (!result) return;
 
     io.to(result.roomCode).emit('shot_fired', result.shot);
-    if (result.hit) {
-      io.to(result.roomCode).emit('enemy_hit', result.hit);
+    for (const hit of result.hits) {
+      io.to(result.roomCode).emit('enemy_hit', hit);
     }
     io.to(result.roomCode).emit('world_tick', result.worldTick);
   });

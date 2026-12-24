@@ -5,16 +5,18 @@ import {
   LEVELS,
   MAX_STAMINA,
   NETWORK_SEND_INTERVAL_MS,
-  PISTOL_STATS,
   PLAYER_ATTACK_COOLDOWN_MS,
   PLAYER_EYE_HEIGHT,
   PLAYER_HEIGHT,
   PLAYER_KICK_COOLDOWN_MS,
   PLAYER_RADIUS,
   STAMINA_KICK_COST,
+  WEAPON_STATS,
+  isFirearm,
   type AttackType,
   type EnemyKind,
   type EnemyState,
+  type FirearmId,
   type LevelDefinition,
   type ObjectiveItemState,
   type ObjectiveState,
@@ -26,6 +28,7 @@ import {
   type PlayerState,
   type PlayerTransformPayload,
   type SceneId,
+  type ShotHitInfo,
   type SupplyCrateState,
   type Vec3,
   type WeaponId,
@@ -105,6 +108,7 @@ export interface GameEngineCallbacks {
   onLocalTransform: (payload: PlayerTransformPayload) => void;
   onLocalAttack: (payload: PlayerAttackPayload) => void;
   onLocalShoot: (payload: PlayerShootPayload) => void;
+  onWheelWeaponCycle: (direction: 1 | -1) => void;
   onEmptyTrigger: () => void;
   onJumpOrMantle: (isMantle: boolean) => void;
   onSlide: () => void;
@@ -667,13 +671,19 @@ export class GameEngine {
   private shotTracers: ShotTracer[] = [];
 
   private pistolGroup = new THREE.Group();
-  private muzzleFlashMesh: THREE.Mesh;
+  private shotgunGroup = new THREE.Group();
+  private smgGroup = new THREE.Group();
+  private weaponGroups: Record<FirearmId, THREE.Group>;
+  private muzzleFlashes: Record<FirearmId, THREE.Mesh>;
   private equippedWeapon: WeaponId = 'melee';
   private isReloading = false;
-  private pistolRecoil = 0;
+  private weaponRecoil = 0;
+  private recoilWeapon: FirearmId = 'pistol';
   private muzzleFlashTimer = 0;
-  private pistolReloadTilt = 0;
-  private lastPistolShotTime = 0;
+  private weaponReloadTilt = 0;
+  private lastFirearmShotTime = 0;
+  private leftMouseDown = false;
+  private lastWheelCycleTime = 0;
   private shootDirHelper = new THREE.Vector3();
 
   private rafId: number | null = null;
@@ -723,12 +733,27 @@ export class GameEngine {
     this.controls.addEventListener('lock', () => this.callbacks.onPointerLockChange(true));
     this.controls.addEventListener('unlock', () => {
       this.keys.clear();
+      this.leftMouseDown = false;
       this.callbacks.onPointerLockChange(false);
     });
 
     this.setupLighting();
-    this.muzzleFlashMesh = this.buildPistolViewmodel();
+    const pistolFlash = this.buildPistolViewmodel();
+    const shotgunFlash = this.buildShotgunViewmodel();
+    const smgFlash = this.buildSmgViewmodel();
+    this.weaponGroups = {
+      pistol: this.pistolGroup,
+      shotgun: this.shotgunGroup,
+      smg: this.smgGroup,
+    };
+    this.muzzleFlashes = {
+      pistol: pistolFlash,
+      shotgun: shotgunFlash,
+      smg: smgFlash,
+    };
     this.camera.add(this.pistolGroup);
+    this.camera.add(this.shotgunGroup);
+    this.camera.add(this.smgGroup);
     this.scene.add(this.camera);
     this.scene.add(this.levelGroup);
     this.scene.add(this.playersGroup);
@@ -744,6 +769,9 @@ export class GameEngine {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('mousedown', this.handleMouseDown);
+    window.addEventListener('mouseup', this.handleMouseUp);
+    window.addEventListener('blur', this.handleWindowBlur);
+    window.addEventListener('wheel', this.handleWheel, { passive: true });
     document.addEventListener('mousemove', this.handleMouseMoveCapture, true);
     document.addEventListener('mousemove', this.handleMouseMove);
     this.renderer.domElement.addEventListener('contextmenu', this.handleContextMenu);
@@ -819,34 +847,198 @@ export class GameEngine {
     return muzzleFlash;
   }
 
+  private buildShotgunViewmodel(): THREE.Mesh {
+    this.shotgunGroup.position.set(0.29, -0.25, -0.52);
+    this.shotgunGroup.visible = false;
+
+    const receiverMat = new THREE.MeshStandardMaterial({
+      color: '#64748b',
+      roughness: 0.4,
+      metalness: 0.65,
+    });
+    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.088, 0.28), receiverMat);
+    receiver.position.set(0, 0.0, 0.04);
+    this.shotgunGroup.add(receiver);
+
+    const stockMat = new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      roughness: 0.78,
+      metalness: 0.15,
+    });
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.13, 0.095), stockMat);
+    grip.position.set(0, -0.075, 0.14);
+    grip.rotation.x = 0.28;
+    this.shotgunGroup.add(grip);
+
+    const barrelMat = new THREE.MeshStandardMaterial({
+      color: '#334155',
+      roughness: 0.3,
+      metalness: 0.8,
+    });
+    const barrelGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.44, 10);
+    barrelGeo.rotateX(Math.PI / 2);
+    const upperBarrel = new THREE.Mesh(barrelGeo, barrelMat);
+    upperBarrel.position.set(0, 0.024, -0.26);
+    this.shotgunGroup.add(upperBarrel);
+
+    const lowerTubeGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.38, 10);
+    lowerTubeGeo.rotateX(Math.PI / 2);
+    const lowerTube = new THREE.Mesh(lowerTubeGeo, barrelMat);
+    lowerTube.position.set(0, -0.016, -0.23);
+    this.shotgunGroup.add(lowerTube);
+
+    const pumpMat = new THREE.MeshStandardMaterial({
+      color: '#0f172a',
+      roughness: 0.85,
+      metalness: 0.1,
+    });
+    const pump = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.058, 0.17), pumpMat);
+    pump.position.set(0, -0.025, -0.2);
+    this.shotgunGroup.add(pump);
+
+    const sightMat = new THREE.MeshStandardMaterial({
+      color: '#f97316',
+      emissive: '#f97316',
+      emissiveIntensity: 1.4,
+      roughness: 0.2,
+    });
+    const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.018, 0.018), sightMat);
+    frontSight.position.set(0, 0.052, -0.45);
+    this.shotgunGroup.add(frontSight);
+
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: '#fb923c',
+      transparent: true,
+      opacity: 0.94,
+    });
+    const muzzleFlash = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.14), flashMat);
+    muzzleFlash.position.set(0, 0.02, -0.52);
+    muzzleFlash.visible = false;
+    this.shotgunGroup.add(muzzleFlash);
+
+    return muzzleFlash;
+  }
+
+  private buildSmgViewmodel(): THREE.Mesh {
+    this.smgGroup.position.set(0.27, -0.23, -0.48);
+    this.smgGroup.visible = false;
+
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: '#1f2937',
+      roughness: 0.55,
+      metalness: 0.45,
+    });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.082, 0.34), bodyMat);
+    body.position.set(0, 0.01, -0.04);
+    this.smgGroup.add(body);
+
+    const railMat = new THREE.MeshStandardMaterial({
+      color: '#475569',
+      roughness: 0.35,
+      metalness: 0.72,
+    });
+    const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.018, 0.28), railMat);
+    topRail.position.set(0, 0.058, -0.05);
+    this.smgGroup.add(topRail);
+
+    const gripMat = new THREE.MeshStandardMaterial({
+      color: '#0f172a',
+      roughness: 0.8,
+      metalness: 0.15,
+    });
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.125, 0.065), gripMat);
+    grip.position.set(0, -0.072, 0.07);
+    grip.rotation.x = 0.2;
+    this.smgGroup.add(grip);
+
+    // Vertical magazine underneath
+    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.175, 0.058), railMat);
+    mag.position.set(0, -0.105, -0.08);
+    mag.rotation.x = -0.12;
+    this.smgGroup.add(mag);
+
+    const barrelGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.14, 10);
+    barrelGeo.rotateX(Math.PI / 2);
+    const barrel = new THREE.Mesh(barrelGeo, railMat);
+    barrel.position.set(0, 0.012, -0.27);
+    this.smgGroup.add(barrel);
+
+    const sightMat = new THREE.MeshStandardMaterial({
+      color: '#22d3ee',
+      emissive: '#22d3ee',
+      emissiveIntensity: 1.6,
+      roughness: 0.2,
+    });
+    const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.022, 0.016), sightMat);
+    frontSight.position.set(0, 0.078, -0.17);
+    this.smgGroup.add(frontSight);
+
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: '#fef08a',
+      transparent: true,
+      opacity: 0.92,
+    });
+    const muzzleFlash = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.085, 0.085), flashMat);
+    muzzleFlash.position.set(0, 0.012, -0.36);
+    muzzleFlash.visible = false;
+    this.smgGroup.add(muzzleFlash);
+
+    return muzzleFlash;
+  }
+
   setWeaponVisualState(equippedWeapon: WeaponId, isReloading: boolean): void {
+    if (this.equippedWeapon !== equippedWeapon) {
+      this.leftMouseDown = false;
+      this.weaponRecoil = 0;
+      this.muzzleFlashTimer = 0;
+    }
     this.equippedWeapon = equippedWeapon;
     this.isReloading = isReloading;
   }
 
-  triggerPistolRecoil(): void {
-    this.pistolRecoil = 1;
-    this.muzzleFlashTimer = 0.055;
-    this.muzzleFlashMesh.visible = true;
-    this.muzzleFlashMesh.rotation.z = Math.random() * Math.PI;
+  triggerWeaponRecoil(weaponId: FirearmId): void {
+    this.recoilWeapon = weaponId;
+    if (weaponId === 'shotgun') {
+      this.weaponRecoil = 1.6;
+      this.muzzleFlashTimer = 0.08;
+    } else if (weaponId === 'smg') {
+      this.weaponRecoil = 0.55;
+      this.muzzleFlashTimer = 0.04;
+    } else {
+      this.weaponRecoil = 1.0;
+      this.muzzleFlashTimer = 0.055;
+    }
+    const flash = this.muzzleFlashes[weaponId];
+    flash.visible = true;
+    flash.rotation.z = Math.random() * Math.PI;
   }
 
-  spawnShotTracer(origin: Vec3, hitPoint: Vec3, isHeadshot: boolean): void {
-    const start = new THREE.Vector3(origin.x, origin.y - 0.08, origin.z);
-    const end = new THREE.Vector3(hitPoint.x, hitPoint.y, hitPoint.z);
-    const geo = new THREE.BufferGeometry().setFromPoints([start, end]);
-    const mat = new THREE.LineBasicMaterial({
-      color: isHeadshot ? '#f43f5e' : '#fde047',
-      transparent: true,
-      opacity: 0.92,
-    });
-    const line = new THREE.Line(geo, mat);
-    this.effectsGroup.add(line);
-    this.shotTracers.push({
-      line,
-      createdAt: performance.now(),
-      durationMs: 110,
-    });
+  spawnShotTracers(origin: Vec3, hits: ShotHitInfo[], weaponId: FirearmId): void {
+    const now = performance.now();
+    const defaultColor =
+      weaponId === 'shotgun'
+        ? '#fbbf24'
+        : weaponId === 'smg'
+          ? '#fef08a'
+          : '#fde047';
+
+    for (const hit of hits) {
+      const start = new THREE.Vector3(origin.x, origin.y - 0.08, origin.z);
+      const end = new THREE.Vector3(hit.hitPoint.x, hit.hitPoint.y, hit.hitPoint.z);
+      const geo = new THREE.BufferGeometry().setFromPoints([start, end]);
+      const mat = new THREE.LineBasicMaterial({
+        color: hit.isHeadshot ? '#f43f5e' : defaultColor,
+        transparent: true,
+        opacity: 0.92,
+      });
+      const line = new THREE.Line(geo, mat);
+      this.effectsGroup.add(line);
+      this.shotTracers.push({
+        line,
+        createdAt: now,
+        durationMs: 110,
+      });
+    }
   }
 
   private clearShotTracers(): void {
@@ -884,14 +1076,18 @@ export class GameEngine {
 
   setActive(active: boolean): void {
     this.active = active;
-    if (!active && this.controls.isLocked) {
-      this.controls.unlock();
+    if (!active) {
+      this.leftMouseDown = false;
+      if (this.controls.isLocked) {
+        this.controls.unlock();
+      }
     }
   }
 
   setLocalAlive(alive: boolean): void {
     this.localAlive = alive;
     if (!alive) {
+      this.leftMouseDown = false;
       this.localBody.velocity = { x: 0, y: 0, z: 0 };
       this.localBody.mantleTarget = null;
       this.localBody.slideTimer = 0;
@@ -1411,12 +1607,14 @@ export class GameEngine {
     this.keys.delete(event.code);
   };
 
-  private triggerShoot(): void {
+  private tryFireCurrentWeapon(): void {
     if (!this.active || !this.localAlive || !this.controls.isLocked) return;
+    if (!isFirearm(this.equippedWeapon)) return;
 
     const now = performance.now();
-    if (now - this.lastPistolShotTime < PISTOL_STATS.fireCooldownMs) return;
-    this.lastPistolShotTime = now;
+    const cooldown = WEAPON_STATS[this.equippedWeapon].fireCooldownMs;
+    if (now - this.lastFirearmShotTime < cooldown) return;
+    this.lastFirearmShotTime = now;
 
     this.camera.getWorldDirection(this.shootDirHelper);
     this.callbacks.onLocalShoot({
@@ -1436,14 +1634,37 @@ export class GameEngine {
   private handleMouseDown = (event: MouseEvent): void => {
     if (!this.controls.isLocked) return;
     if (event.button === 0) {
-      if (this.equippedWeapon === 'pistol') {
-        this.triggerShoot();
+      this.leftMouseDown = true;
+      if (isFirearm(this.equippedWeapon)) {
+        this.tryFireCurrentWeapon();
       } else {
         this.triggerAttack('light');
       }
     } else if (event.button === 2) {
       this.triggerAttack('kick');
     }
+  };
+
+  private handleMouseUp = (event: MouseEvent): void => {
+    if (event.button === 0) {
+      this.leftMouseDown = false;
+    }
+  };
+
+  private handleWindowBlur = (): void => {
+    this.leftMouseDown = false;
+    this.keys.clear();
+  };
+
+  private handleWheel = (event: WheelEvent): void => {
+    if (!this.active || !this.localAlive || !this.controls.isLocked) return;
+    if (event.deltaY === 0) return;
+
+    const now = performance.now();
+    if (now - this.lastWheelCycleTime < 80) return;
+    this.lastWheelCycleTime = now;
+
+    this.callbacks.onWheelWeaponCycle(event.deltaY > 0 ? 1 : -1);
   };
 
   private handleContextMenu = (event: MouseEvent): void => {
@@ -1674,36 +1895,67 @@ export class GameEngine {
       }
     }
 
-    // Animar viewmodel de pistola
-    this.pistolGroup.visible =
-      this.active && this.localAlive && this.equippedWeapon === 'pistol';
-    if (this.pistolGroup.visible) {
-      this.pistolRecoil *= Math.exp(-16 * dt);
-      if (this.pistolRecoil < 0.005) this.pistolRecoil = 0;
+    // Disparo automático continuo al mantener pulsado con SMG
+    if (
+      this.leftMouseDown &&
+      this.equippedWeapon === 'smg' &&
+      this.active &&
+      this.localAlive &&
+      this.controls.isLocked
+    ) {
+      this.tryFireCurrentWeapon();
+    }
+
+    // Animar viewmodels de armas de fuego (pistol, shotgun, smg)
+    const showFirearm =
+      this.active && this.localAlive && isFirearm(this.equippedWeapon);
+
+    const firearmIds: FirearmId[] = ['pistol', 'shotgun', 'smg'];
+    for (const id of firearmIds) {
+      const visible = showFirearm && this.equippedWeapon === id;
+      this.weaponGroups[id].visible = visible;
+      if (!visible) {
+        this.muzzleFlashes[id].visible = false;
+      }
+    }
+
+    if (showFirearm && isFirearm(this.equippedWeapon)) {
+      const weaponId = this.equippedWeapon;
+      const group = this.weaponGroups[weaponId];
+      const flash = this.muzzleFlashes[weaponId];
+
+      const recoilDecayRate =
+        this.recoilWeapon === 'smg' ? 22 : this.recoilWeapon === 'shotgun' ? 10 : 16;
+      this.weaponRecoil *= Math.exp(-recoilDecayRate * dt);
+      if (this.weaponRecoil < 0.005) this.weaponRecoil = 0;
 
       if (this.muzzleFlashTimer > 0) {
         this.muzzleFlashTimer = Math.max(0, this.muzzleFlashTimer - dt);
-        this.muzzleFlashMesh.visible = this.muzzleFlashTimer > 0;
+        flash.visible = this.muzzleFlashTimer > 0;
       } else {
-        this.muzzleFlashMesh.visible = false;
+        flash.visible = false;
       }
 
       const targetReloadTilt = this.isReloading ? 1 : 0;
-      this.pistolReloadTilt +=
-        (targetReloadTilt - this.pistolReloadTilt) * (1 - Math.exp(-12 * dt));
+      this.weaponReloadTilt +=
+        (targetReloadTilt - this.weaponReloadTilt) * (1 - Math.exp(-12 * dt));
 
-      this.pistolGroup.position.set(
-        0.26,
-        -0.22 - this.pistolReloadTilt * 0.085,
-        -0.45 + this.pistolRecoil * 0.065
+      const baseX = weaponId === 'shotgun' ? 0.29 : weaponId === 'smg' ? 0.27 : 0.26;
+      const baseY = weaponId === 'shotgun' ? -0.25 : weaponId === 'smg' ? -0.23 : -0.22;
+      const baseZ = weaponId === 'shotgun' ? -0.52 : weaponId === 'smg' ? -0.48 : -0.45;
+      const kickZ = weaponId === 'shotgun' ? 0.085 : weaponId === 'smg' ? 0.045 : 0.065;
+      const kickPitch = weaponId === 'shotgun' ? 0.3 : weaponId === 'smg' ? 0.14 : 0.24;
+
+      group.position.set(
+        baseX,
+        baseY - this.weaponReloadTilt * 0.085,
+        baseZ + this.weaponRecoil * kickZ
       );
-      this.pistolGroup.rotation.set(
-        this.pistolRecoil * 0.24 - this.pistolReloadTilt * 0.58,
+      group.rotation.set(
+        this.weaponRecoil * kickPitch - this.weaponReloadTilt * 0.58,
         0,
-        this.pistolReloadTilt * 0.25
+        this.weaponReloadTilt * 0.25
       );
-    } else {
-      this.muzzleFlashMesh.visible = false;
     }
 
     this.renderer.render(this.scene, this.camera);
@@ -1756,6 +2008,9 @@ export class GameEngine {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('mousedown', this.handleMouseDown);
+    window.removeEventListener('mouseup', this.handleMouseUp);
+    window.removeEventListener('blur', this.handleWindowBlur);
+    window.removeEventListener('wheel', this.handleWheel);
     document.removeEventListener('mousemove', this.handleMouseMoveCapture, true);
     document.removeEventListener('mousemove', this.handleMouseMove);
     this.renderer.domElement.removeEventListener('contextmenu', this.handleContextMenu);

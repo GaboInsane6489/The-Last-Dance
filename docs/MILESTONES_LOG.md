@@ -305,7 +305,33 @@ Bitácora concisa de cada corte vertical completado, lo validado en pruebas y lo
 
 ---
 
-## Plantilla para Futuros Hitos (Hito 15+)
+## Hito 15 — Arsenal Primitivo II: Escopeta, Rifle/SMG y Gestión de Arsenal
+- **Objetivo**: Expandir el arsenal primitivo de sesión con dos nuevas armas de fuego de roles tácticos diferenciados (*Escopeta* de corto alcance con perdigones y *Rifle/SMG* automático), unificar las estadísticas y la gestión de inventario/munición por arma, y organizar la Tienda de Sesión por categorías.
+- **Qué se construyó**:
+  - **Contratos y tabla unificada (`shared/src/types.ts`)**:
+    - Ampliación de `WeaponId = 'melee' | 'pistol' | 'shotgun' | 'smg'` e introducción de `FirearmId = 'pistol' | 'shotgun' | 'smg'`.
+    - Tabla unificada autoritativa **`WEAPON_STATS`** para `pistol`, `shotgun` y `smg` (daño, cadencia, alcance, tamaño de cargador, reserva máxima, recarga, cantidad de perdigones, dispersión, multiplicador de *headshot* y empuje de escopeta).
+    - Migración del estado de armas del jugador a **`ownedWeapons`** y **`weaponAmmo`** (cargador y reserva por cada `FirearmId`) en `PlayerState` y `PlayerTickSync`.
+    - Formato agrupado para el evento **`shot_fired`** (`weaponId` + arreglo `hits[]`), enviando todos los impactos/trazadores de un disparo (incluidos los 6 perdigones de la escopeta) en un único paquete de red.
+    - Nuevas entradas en `SHOP_ITEMS`: `shotgun` (`95 ₡`), `shotgun_ammo` (`40 ₡`), `smg` (`115 ₡`) y `smg_ammo` (`40 ₡`).
+  - **Dispersión autoritativa y combate en servidor (`server/src/roomManager.ts`)**:
+    - Generación de dispersión autoritativa en servidor mediante `applySpread`, proyectando los **6 perdigones** de la escopeta contra `level.blocks` y enemigos vivos en un único evento `shot_fired.hits` y aplicando empuje (*knockback*) en impactos de escopeta.
+    - Soporte autoritativo de cadencia automática para el **SMG a `110 ms`** entre disparos, manteniendo recarga cancelable (`reloadTimers` + `reloadGenByPlayer` + `roundGeneration`) por arma equipada.
+  - **Viewmodels, controles, audio y Tienda (`client/`)**:
+    - Viewmodels primitivos diferenciados en primera persona en `GameEngine` para `pistol`, `shotgun` y `smg`, con soporte de disparo continuo (ráfaga automática al mantener presionado el botón con SMG) y trazadores múltiples para perdigones.
+    - Cambio rápido de arsenal con las teclas **`1–4`** y la **rueda del mouse** (saltando armas no desbloqueadas).
+    - Nuevos efectos procedurales en `SoundManager`: `playShotgunShot` y `playSmgShot`.
+    - Reorganización de la **Tienda de Sesión (`B`)** en secciones agrupadas de **Armas / Munición** y **Suministros**, junto con indicador de slots de arsenal en HUD.
+- **Qué se validó**:
+  - Compuertas `npm.cmd run typecheck` y `npm.cmd run build` en los 3 paquetes (`shared`, `server`, `client`).
+  - Compra y gestión de arsenal (`ownedWeapons` + `weaponAmmo`), cambio rápido `1–4` y rueda del mouse, disparo con 6 perdigones agrupados en `shot_fired.hits` con dispersión y empuje de escopeta, ráfaga automática de SMG a `110 ms`, viewmodels, audio `playShotgunShot`/`playSmgShot` y Tienda agrupada.
+- **Ajustes clave**:
+  - Agrupar los 6 perdigones de la escopeta en un solo evento `shot_fired` con arreglo `hits[]` evita multiplicar x6 el tráfico de red por disparo y mantiene sincronizados los trazadores en cooperativo.
+  - Unificar `PISTOL_STATS` en la tabla `WEAPON_STATS` indexada por `FirearmId` junto con `ownedWeapons` y `weaponAmmo` deja el sistema listo para niveles y árboles de mejora por arma en Hito 16.
+
+---
+
+## Plantilla para Futuros Hitos (Hito 16+)
 
 ```markdown
 ## Hito N — <Título corto del corte vertical>

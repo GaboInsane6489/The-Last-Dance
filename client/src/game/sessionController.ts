@@ -3,23 +3,27 @@ import {
   LEVELS,
   MAX_PLAYER_HP,
   MAX_STAMINA,
-  PISTOL_STATS,
   PLAYER_ATTACK_DAMAGE,
   PLAYER_KICK_COOLDOWN_MS,
   PLAYER_KICK_DAMAGE,
   PLAYER_RESPAWN_MS,
   SHOP_ITEMS,
   SHOP_MELEE_UPGRADE_STEP,
+  WEAPON_STATS,
+  createEmptyWeaponAmmo,
   getCoopDifficultyScaling,
+  isFirearm,
   type DifficultyScale,
   type EnemyKind,
   type EnemyState,
+  type FirearmId,
   type ObjectiveState,
   type PlayerState,
   type RoomPhase,
   type RoomState,
   type SceneId,
   type ShopItemId,
+  type WeaponAmmoState,
   type WeaponId,
 } from '@tld/shared';
 import { GameSocketClient } from '../network/socketClient.js';
@@ -63,10 +67,9 @@ export interface HudSnapshot {
   credits: number;
   medkits: number;
   meleeUpgradeLevel: number;
+  ownedWeapons: WeaponId[];
   equippedWeapon: WeaponId;
-  ownsPistol: boolean;
-  pistolAmmoInMag: number;
-  pistolReserveAmmo: number;
+  weaponAmmo: WeaponAmmoState;
   isReloading: boolean;
   damageBoostRemainingMs: number;
   staminaBoostRemainingMs: number;
@@ -130,10 +133,9 @@ export class SessionController {
     credits: 0,
     medkits: 0,
     meleeUpgradeLevel: 0,
+    ownedWeapons: ['melee'],
     equippedWeapon: 'melee',
-    ownsPistol: false,
-    pistolAmmoInMag: 0,
-    pistolReserveAmmo: 0,
+    weaponAmmo: createEmptyWeaponAmmo(),
     isReloading: false,
     damageBoostRemainingMs: 0,
     staminaBoostRemainingMs: 0,
@@ -184,16 +186,19 @@ export class SessionController {
           !this.state.inRoom ||
           !this.state.isAlive ||
           this.state.phase !== 'playing' ||
-          !this.state.ownsPistol ||
-          this.state.equippedWeapon !== 'pistol'
+          !isFirearm(this.state.equippedWeapon) ||
+          !this.state.ownedWeapons.includes(this.state.equippedWeapon)
         ) {
           return;
         }
         if (this.state.isReloading) return;
 
+        const weaponId: FirearmId = this.state.equippedWeapon;
+        const ammo = this.state.weaponAmmo[weaponId];
+
         this.sound.unlock();
-        if (this.state.pistolAmmoInMag <= 0) {
-          if (this.state.pistolReserveAmmo > 0) {
+        if (ammo.inMag <= 0) {
+          if (ammo.reserve > 0) {
             this.reloadWeapon();
           } else {
             this.sound.playPistolEmpty();
@@ -201,10 +206,27 @@ export class SessionController {
           return;
         }
 
-        this.sound.playPistolShot(1);
-        this.engine.triggerPistolRecoil();
+        this.playWeaponShotSound(weaponId, 1);
+        this.engine.triggerWeaponRecoil(weaponId);
         this.triggerAttackFlash();
         this.socketClient.sendPlayerShoot(payload);
+      },
+      onWheelWeaponCycle: (direction) => {
+        if (
+          !this.state.inRoom ||
+          !this.state.isAlive ||
+          this.state.phase !== 'playing' ||
+          this.state.shopOpen ||
+          this.state.optionsOpen
+        ) {
+          return;
+        }
+        const owned = this.state.ownedWeapons;
+        if (owned.length <= 1) return;
+        const currentIdx = owned.indexOf(this.state.equippedWeapon);
+        const startIdx = currentIdx >= 0 ? currentIdx : 0;
+        const nextIdx = (startIdx + direction + owned.length) % owned.length;
+        this.switchWeapon(owned[nextIdx]);
       },
       onEmptyTrigger: () => {
         this.sound.unlock();
@@ -288,10 +310,9 @@ export class SessionController {
           credits: 0,
           medkits: 0,
           meleeUpgradeLevel: 0,
+          ownedWeapons: ['melee'],
           equippedWeapon: 'melee',
-          ownsPistol: false,
-          pistolAmmoInMag: 0,
-          pistolReserveAmmo: 0,
+          weaponAmmo: createEmptyWeaponAmmo(),
           isReloading: false,
           damageBoostRemainingMs: 0,
           staminaBoostRemainingMs: 0,
@@ -363,15 +384,17 @@ export class SessionController {
         const equippedWeaponChanged =
           localSync !== undefined &&
           localSync.equippedWeapon !== this.state.equippedWeapon;
-        const ownsPistolChanged =
+        const ownedWeaponsChanged =
           localSync !== undefined &&
-          localSync.ownsPistol !== this.state.ownsPistol;
-        const magAmmoChanged =
+          (localSync.ownedWeapons.length !== this.state.ownedWeapons.length ||
+            localSync.ownedWeapons.some((w, i) => w !== this.state.ownedWeapons[i]));
+        const weaponAmmoChanged =
           localSync !== undefined &&
-          localSync.pistolAmmoInMag !== this.state.pistolAmmoInMag;
-        const reserveAmmoChanged =
-          localSync !== undefined &&
-          localSync.pistolReserveAmmo !== this.state.pistolReserveAmmo;
+          (['pistol', 'shotgun', 'smg'] as const).some(
+            (id) =>
+              localSync.weaponAmmo[id].inMag !== this.state.weaponAmmo[id].inMag ||
+              localSync.weaponAmmo[id].reserve !== this.state.weaponAmmo[id].reserve
+          );
         const reloadingChanged =
           localSync !== undefined &&
           localSync.isReloading !== this.state.isReloading;
@@ -412,9 +435,8 @@ export class SessionController {
           medkitsChanged ||
           meleeUpgradeChanged ||
           equippedWeaponChanged ||
-          ownsPistolChanged ||
-          magAmmoChanged ||
-          reserveAmmoChanged ||
+          ownedWeaponsChanged ||
+          weaponAmmoChanged ||
           reloadingChanged ||
           boostChanged ||
           staminaBoostChanged ||
@@ -432,14 +454,17 @@ export class SessionController {
             ...(equippedWeaponChanged && localSync
               ? { equippedWeapon: localSync.equippedWeapon }
               : {}),
-            ...(ownsPistolChanged && localSync
-              ? { ownsPistol: localSync.ownsPistol }
+            ...(ownedWeaponsChanged && localSync
+              ? { ownedWeapons: [...localSync.ownedWeapons] }
               : {}),
-            ...(magAmmoChanged && localSync
-              ? { pistolAmmoInMag: localSync.pistolAmmoInMag }
-              : {}),
-            ...(reserveAmmoChanged && localSync
-              ? { pistolReserveAmmo: localSync.pistolReserveAmmo }
+            ...(weaponAmmoChanged && localSync
+              ? {
+                  weaponAmmo: {
+                    pistol: { ...localSync.weaponAmmo.pistol },
+                    shotgun: { ...localSync.weaponAmmo.shotgun },
+                    smg: { ...localSync.weaponAmmo.smg },
+                  },
+                }
               : {}),
             ...(reloadingChanged && localSync
               ? { isReloading: localSync.isReloading }
@@ -453,9 +478,9 @@ export class SessionController {
         }
       },
       onShotFired: (event) => {
-        this.engine.spawnShotTracer(event.origin, event.hitPoint, event.isHeadshot);
+        this.engine.spawnShotTracers(event.origin, event.hits, event.weaponId);
         if (event.shooterId !== this.state.localPlayerId) {
-          this.sound.playPistolShot(0.42);
+          this.playWeaponShotSound(event.weaponId, 0.42);
         }
       },
       onEnemyHit: (event) => {
@@ -468,21 +493,30 @@ export class SessionController {
         if (typeof event.damage === 'number') {
           displayDmg = event.damage;
         } else {
+          const firearmType: FirearmId | null =
+            event.attackType === 'pistol' ||
+            event.attackType === 'shotgun' ||
+            event.attackType === 'smg'
+              ? event.attackType
+              : null;
           const baseDmg =
             event.attackType === 'kick'
               ? PLAYER_KICK_DAMAGE
-              : event.attackType === 'pistol'
-                ? PISTOL_STATS.damage
+              : firearmType !== null
+                ? WEAPON_STATS[firearmType].damage
                 : PLAYER_ATTACK_DAMAGE;
           const upgradeMult =
-            isLocalAttacker && event.attackType !== 'pistol'
+            isLocalAttacker && firearmType === null
               ? 1 + this.state.meleeUpgradeLevel * SHOP_MELEE_UPGRADE_STEP
               : 1;
           const boostMult =
             isLocalAttacker && this.state.damageBoostRemainingMs > 0
               ? BOOST_DAMAGE_MULTIPLIER
               : 1;
-          const hsMult = event.isHeadshot ? PISTOL_STATS.headshotMultiplier : 1;
+          const hsMult =
+            event.isHeadshot && firearmType !== null
+              ? WEAPON_STATS[firearmType].headshotMultiplier
+              : 1;
           displayDmg = Math.round(baseDmg * upgradeMult * boostMult * hsMult);
         }
 
@@ -697,13 +731,18 @@ export class SessionController {
           medkits: localPlayer?.inventory.medkits ?? this.state.medkits,
           meleeUpgradeLevel:
             localPlayer?.meleeUpgradeLevel ?? this.state.meleeUpgradeLevel,
+          ownedWeapons: localPlayer
+            ? [...localPlayer.ownedWeapons]
+            : this.state.ownedWeapons,
           equippedWeapon:
             localPlayer?.equippedWeapon ?? this.state.equippedWeapon,
-          ownsPistol: localPlayer?.ownsPistol ?? this.state.ownsPistol,
-          pistolAmmoInMag:
-            localPlayer?.pistolAmmoInMag ?? this.state.pistolAmmoInMag,
-          pistolReserveAmmo:
-            localPlayer?.pistolReserveAmmo ?? this.state.pistolReserveAmmo,
+          weaponAmmo: localPlayer
+            ? {
+                pistol: { ...localPlayer.weaponAmmo.pistol },
+                shotgun: { ...localPlayer.weaponAmmo.shotgun },
+                smg: { ...localPlayer.weaponAmmo.smg },
+              }
+            : this.state.weaponAmmo,
           isReloading: false,
           damageBoostRemainingMs: 0,
           staminaBoostRemainingMs: 0,
@@ -804,10 +843,15 @@ export class SessionController {
           credits: localPlayer?.stats.credits ?? this.state.credits,
           medkits: localPlayer?.inventory.medkits ?? 0,
           meleeUpgradeLevel: localPlayer?.meleeUpgradeLevel ?? 0,
+          ownedWeapons: localPlayer ? [...localPlayer.ownedWeapons] : ['melee'],
           equippedWeapon: localPlayer?.equippedWeapon ?? 'melee',
-          ownsPistol: localPlayer?.ownsPistol ?? false,
-          pistolAmmoInMag: localPlayer?.pistolAmmoInMag ?? 0,
-          pistolReserveAmmo: localPlayer?.pistolReserveAmmo ?? 0,
+          weaponAmmo: localPlayer
+            ? {
+                pistol: { ...localPlayer.weaponAmmo.pistol },
+                shotgun: { ...localPlayer.weaponAmmo.shotgun },
+                smg: { ...localPlayer.weaponAmmo.smg },
+              }
+            : createEmptyWeaponAmmo(),
           isReloading: localPlayer?.isReloading ?? false,
           damageBoostRemainingMs: localPlayer?.damageBoostRemainingMs ?? 0,
           staminaBoostRemainingMs: localPlayer?.staminaBoostRemainingMs ?? 0,
@@ -893,10 +937,15 @@ export class SessionController {
       credits: me?.stats.credits ?? 0,
       medkits: me?.inventory.medkits ?? 0,
       meleeUpgradeLevel: me?.meleeUpgradeLevel ?? 0,
+      ownedWeapons: me ? [...me.ownedWeapons] : ['melee'],
       equippedWeapon: me?.equippedWeapon ?? 'melee',
-      ownsPistol: me?.ownsPistol ?? false,
-      pistolAmmoInMag: me?.pistolAmmoInMag ?? 0,
-      pistolReserveAmmo: me?.pistolReserveAmmo ?? 0,
+      weaponAmmo: me
+        ? {
+            pistol: { ...me.weaponAmmo.pistol },
+            shotgun: { ...me.weaponAmmo.shotgun },
+            smg: { ...me.weaponAmmo.smg },
+          }
+        : createEmptyWeaponAmmo(),
       isReloading: me?.isReloading ?? false,
       damageBoostRemainingMs: me?.damageBoostRemainingMs ?? 0,
       staminaBoostRemainingMs: me?.staminaBoostRemainingMs ?? 0,
@@ -969,10 +1018,9 @@ export class SessionController {
       credits: 0,
       medkits: 0,
       meleeUpgradeLevel: 0,
+      ownedWeapons: ['melee'],
       equippedWeapon: 'melee',
-      ownsPistol: false,
-      pistolAmmoInMag: 0,
-      pistolReserveAmmo: 0,
+      weaponAmmo: createEmptyWeaponAmmo(),
       isReloading: false,
       damageBoostRemainingMs: 0,
       staminaBoostRemainingMs: 0,
@@ -1035,7 +1083,7 @@ export class SessionController {
     ) {
       return;
     }
-    if (weapon === 'pistol' && !this.state.ownsPistol) return;
+    if (!this.state.ownedWeapons.includes(weapon)) return;
     if (this.state.equippedWeapon === weapon) return;
 
     this.sound.unlock();
@@ -1049,20 +1097,35 @@ export class SessionController {
       !this.state.inRoom ||
       this.state.phase !== 'playing' ||
       !this.state.isAlive ||
-      !this.state.ownsPistol ||
-      this.state.equippedWeapon !== 'pistol' ||
-      this.state.isReloading ||
-      this.state.pistolAmmoInMag >= PISTOL_STATS.magSize ||
-      this.state.pistolReserveAmmo <= 0
+      !isFirearm(this.state.equippedWeapon) ||
+      !this.state.ownedWeapons.includes(this.state.equippedWeapon) ||
+      this.state.isReloading
     ) {
+      return;
+    }
+
+    const weaponId: FirearmId = this.state.equippedWeapon;
+    const stats = WEAPON_STATS[weaponId];
+    const ammo = this.state.weaponAmmo[weaponId];
+    if (ammo.inMag >= stats.magSize || ammo.reserve <= 0) {
       return;
     }
 
     this.sound.unlock();
     this.sound.playReload();
     this.socketClient.sendReloadWeapon();
-    this.engine.setWeaponVisualState('pistol', true);
+    this.engine.setWeaponVisualState(weaponId, true);
     this.updateState({ isReloading: true });
+  }
+
+  private playWeaponShotSound(weaponId: FirearmId, volumeScale: number): void {
+    if (weaponId === 'shotgun') {
+      this.sound.playShotgunShot(volumeScale);
+    } else if (weaponId === 'smg') {
+      this.sound.playSmgShot(volumeScale);
+    } else {
+      this.sound.playPistolShot(volumeScale);
+    }
   }
 
   updateSettings(partial: Partial<UserSettings>): void {
@@ -1150,10 +1213,15 @@ export class SessionController {
         credits: me?.stats.credits ?? 0,
         medkits: me?.inventory.medkits ?? 0,
         meleeUpgradeLevel: me?.meleeUpgradeLevel ?? 0,
+        ownedWeapons: me ? [...me.ownedWeapons] : ['melee'],
         equippedWeapon: me?.equippedWeapon ?? 'melee',
-        ownsPistol: me?.ownsPistol ?? false,
-        pistolAmmoInMag: me?.pistolAmmoInMag ?? 0,
-        pistolReserveAmmo: me?.pistolReserveAmmo ?? 0,
+        weaponAmmo: me
+          ? {
+              pistol: { ...me.weaponAmmo.pistol },
+              shotgun: { ...me.weaponAmmo.shotgun },
+              smg: { ...me.weaponAmmo.smg },
+            }
+          : createEmptyWeaponAmmo(),
         isReloading: me?.isReloading ?? false,
         damageBoostRemainingMs: me?.damageBoostRemainingMs ?? 0,
         staminaBoostRemainingMs: me?.staminaBoostRemainingMs ?? 0,
@@ -1189,10 +1257,13 @@ export class SessionController {
             credits: me.stats.credits,
             medkits: me.inventory.medkits,
             meleeUpgradeLevel: me.meleeUpgradeLevel,
+            ownedWeapons: [...me.ownedWeapons],
             equippedWeapon: me.equippedWeapon,
-            ownsPistol: me.ownsPistol,
-            pistolAmmoInMag: me.pistolAmmoInMag,
-            pistolReserveAmmo: me.pistolReserveAmmo,
+            weaponAmmo: {
+              pistol: { ...me.weaponAmmo.pistol },
+              shotgun: { ...me.weaponAmmo.shotgun },
+              smg: { ...me.weaponAmmo.smg },
+            },
             isReloading: me.isReloading,
             damageBoostRemainingMs: me.damageBoostRemainingMs,
             staminaBoostRemainingMs: me.staminaBoostRemainingMs,
@@ -1257,10 +1328,15 @@ export class SessionController {
       credits: localPlayer?.stats.credits ?? 0,
       medkits: localPlayer?.inventory.medkits ?? 0,
       meleeUpgradeLevel: localPlayer?.meleeUpgradeLevel ?? 0,
+      ownedWeapons: localPlayer ? [...localPlayer.ownedWeapons] : ['melee'],
       equippedWeapon: localPlayer?.equippedWeapon ?? 'melee',
-      ownsPistol: localPlayer?.ownsPistol ?? false,
-      pistolAmmoInMag: localPlayer?.pistolAmmoInMag ?? 0,
-      pistolReserveAmmo: localPlayer?.pistolReserveAmmo ?? 0,
+      weaponAmmo: localPlayer
+        ? {
+            pistol: { ...localPlayer.weaponAmmo.pistol },
+            shotgun: { ...localPlayer.weaponAmmo.shotgun },
+            smg: { ...localPlayer.weaponAmmo.smg },
+          }
+        : createEmptyWeaponAmmo(),
       isReloading: localPlayer?.isReloading ?? false,
       damageBoostRemainingMs: localPlayer?.damageBoostRemainingMs ?? 0,
       staminaBoostRemainingMs: localPlayer?.staminaBoostRemainingMs ?? 0,
@@ -1341,9 +1417,15 @@ export class SessionController {
         return;
       }
       if (event.code === 'Digit2') {
-        if (this.state.ownsPistol) {
-          this.switchWeapon('pistol');
-        }
+        this.switchWeapon('pistol');
+        return;
+      }
+      if (event.code === 'Digit3') {
+        this.switchWeapon('shotgun');
+        return;
+      }
+      if (event.code === 'Digit4') {
+        this.switchWeapon('smg');
         return;
       }
       if (event.code === 'KeyR') {

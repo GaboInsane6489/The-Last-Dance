@@ -18,7 +18,6 @@ import {
   OBJECTIVE_ITEM_PICKUP_RADIUS,
   PICKUP_HEAL_AMOUNT,
   PICKUP_RADIUS,
-  PISTOL_STATS,
   PLAYER_ATTACK_ARC_COS,
   PLAYER_ATTACK_COOLDOWN_MS,
   PLAYER_ATTACK_DAMAGE,
@@ -41,7 +40,10 @@ import {
   SHOP_MELEE_UPGRADE_MAX,
   SHOP_MELEE_UPGRADE_STEP,
   SHOP_STAMINA_TONIC_DURATION_MS,
+  WEAPON_STATS,
+  createEmptyWeaponAmmo,
   getCoopDifficultyScaling,
+  isFirearm,
   isPointInAABB,
   type AABBBox,
   type AttackType,
@@ -50,6 +52,7 @@ import {
   type EnemyHitEvent,
   type EnemyKind,
   type EnemyState,
+  type FirearmId,
   type LevelBonusSummary,
   type LevelBounds,
   type ObjectiveCompletedEvent,
@@ -77,9 +80,11 @@ import {
   type ShopItemId,
   type ShopPurchaseResultEvent,
   type ShotFiredEvent,
+  type ShotHitInfo,
   type SupplyCrateState,
   type TeamWipeEvent,
   type Vec3,
+  type WeaponAmmoState,
   type WeaponId,
   type WorldTickEvent,
 } from '@tld/shared';
@@ -134,7 +139,7 @@ interface RoomInternal {
   staminaBoostUntilByPlayer: Map<string, number>;
   lastLightAttackByPlayer: Map<string, number>;
   lastKickAttackByPlayer: Map<string, number>;
-  lastPistolShotByPlayer: Map<string, number>;
+  lastFirearmShotByPlayer: Map<string, number>;
   reloadTimers: Map<string, ReturnType<typeof setTimeout>>;
   reloadGenByPlayer: Map<string, number>;
   respawnTimers: Map<string, ReturnType<typeof setTimeout>>;
@@ -211,8 +216,49 @@ export interface BuyShopItemResult {
 export interface ShootResult {
   roomCode: string;
   shot: ShotFiredEvent;
-  hit: EnemyHitEvent | null;
+  hits: EnemyHitEvent[];
   worldTick: WorldTickEvent;
+}
+
+function cloneWeaponAmmo(ammo: WeaponAmmoState): WeaponAmmoState {
+  return {
+    pistol: { ...ammo.pistol },
+    shotgun: { ...ammo.shotgun },
+    smg: { ...ammo.smg },
+  };
+}
+
+function applySpread(dir: Vec3, spreadRad: number): Vec3 {
+  if (spreadRad <= 0) return dir;
+
+  const ref: Vec3 = Math.abs(dir.y) < 0.99 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+  let ux = dir.y * ref.z - dir.z * ref.y;
+  let uy = dir.z * ref.x - dir.x * ref.z;
+  let uz = dir.x * ref.y - dir.y * ref.x;
+  const uLen = Math.hypot(ux, uy, uz) || 1;
+  ux /= uLen;
+  uy /= uLen;
+  uz /= uLen;
+
+  const vx = dir.y * uz - dir.z * uy;
+  const vy = dir.z * ux - dir.x * uz;
+  const vz = dir.x * uy - dir.y * ux;
+
+  const r = Math.sqrt(Math.random()) * Math.tan(spreadRad);
+  const theta = Math.random() * Math.PI * 2;
+  const ox = r * Math.cos(theta);
+  const oy = r * Math.sin(theta);
+
+  const px = dir.x + ux * ox + vx * oy;
+  const py = dir.y + uy * ox + vy * oy;
+  const pz = dir.z + uz * ox + vz * oy;
+  const pLen = Math.hypot(px, py, pz) || 1;
+
+  return {
+    x: px / pLen,
+    y: py / pLen,
+    z: pz / pLen,
+  };
 }
 
 function createZeroStats(): PlayerMatchStats {
@@ -363,7 +409,7 @@ export class RoomManager {
         staminaBoostUntilByPlayer: new Map(),
         lastLightAttackByPlayer: new Map(),
         lastKickAttackByPlayer: new Map(),
-        lastPistolShotByPlayer: new Map(),
+        lastFirearmShotByPlayer: new Map(),
         reloadTimers: new Map(),
         reloadGenByPlayer: new Map(),
         respawnTimers: new Map(),
@@ -408,10 +454,9 @@ export class RoomManager {
       staminaBoostRemainingMs: 0,
       inventory: { medkits: 0 },
       meleeUpgradeLevel: 0,
+      ownedWeapons: ['melee'],
       equippedWeapon: 'melee',
-      ownsPistol: false,
-      pistolAmmoInMag: 0,
-      pistolReserveAmmo: 0,
+      weaponAmmo: createEmptyWeaponAmmo(),
       isReloading: false,
       stats: createZeroStats(),
     };
@@ -430,6 +475,8 @@ export class RoomManager {
         ...player,
         position: { ...player.position },
         inventory: { ...player.inventory },
+        ownedWeapons: [...player.ownedWeapons],
+        weaponAmmo: cloneWeaponAmmo(player.weaponAmmo),
         stats: { ...player.stats },
       },
       roomState: this.toRoomState(room),
@@ -454,7 +501,7 @@ export class RoomManager {
     room.reloadGenByPlayer.delete(socketId);
     room.lastLightAttackByPlayer.delete(socketId);
     room.lastKickAttackByPlayer.delete(socketId);
-    room.lastPistolShotByPlayer.delete(socketId);
+    room.lastFirearmShotByPlayer.delete(socketId);
     room.damageBoostUntilByPlayer.delete(socketId);
     room.staminaBoostUntilByPlayer.delete(socketId);
     room.players.delete(socketId);
@@ -533,7 +580,7 @@ export class RoomManager {
     this.clearAllReloadTimers(room);
     room.lastLightAttackByPlayer.clear();
     room.lastKickAttackByPlayer.clear();
-    room.lastPistolShotByPlayer.clear();
+    room.lastFirearmShotByPlayer.clear();
     room.damageBoostUntilByPlayer.clear();
     room.staminaBoostUntilByPlayer.clear();
     room.sceneId = sceneId;
@@ -556,10 +603,9 @@ export class RoomManager {
       p.staminaBoostRemainingMs = 0;
       p.inventory = { medkits: 0 };
       p.meleeUpgradeLevel = 0;
+      p.ownedWeapons = ['melee'];
       p.equippedWeapon = 'melee';
-      p.ownsPistol = false;
-      p.pistolAmmoInMag = 0;
-      p.pistolReserveAmmo = 0;
+      p.weaponAmmo = createEmptyWeaponAmmo();
       p.isReloading = false;
       p.stats = createZeroStats();
       idx++;
@@ -599,7 +645,7 @@ export class RoomManager {
     room.staminaBoostUntilByPlayer.clear();
     room.lastLightAttackByPlayer.clear();
     room.lastKickAttackByPlayer.clear();
-    room.lastPistolShotByPlayer.clear();
+    room.lastFirearmShotByPlayer.clear();
     room.phase = 'lobby';
     room.portalUnlocked = false;
     room.completedElapsedMs = null;
@@ -612,10 +658,9 @@ export class RoomManager {
       p.staminaBoostRemainingMs = 0;
       p.inventory = { medkits: 0 };
       p.meleeUpgradeLevel = 0;
+      p.ownedWeapons = ['melee'];
       p.equippedWeapon = 'melee';
-      p.ownsPistol = false;
-      p.pistolAmmoInMag = 0;
-      p.pistolReserveAmmo = 0;
+      p.weaponAmmo = createEmptyWeaponAmmo();
       p.isReloading = false;
     }
 
@@ -873,7 +918,7 @@ export class RoomManager {
     room.lastSceneChangeAt = now;
     room.lastLightAttackByPlayer.clear();
     room.lastKickAttackByPlayer.clear();
-    room.lastPistolShotByPlayer.clear();
+    room.lastFirearmShotByPlayer.clear();
     room.damageBoostUntilByPlayer.clear();
     room.staminaBoostUntilByPlayer.clear();
 
@@ -890,10 +935,9 @@ export class RoomManager {
       p.staminaBoostRemainingMs = 0;
       p.inventory = { medkits: 0 };
       p.meleeUpgradeLevel = 0;
+      p.ownedWeapons = ['melee'];
       p.equippedWeapon = 'melee';
-      p.ownsPistol = false;
-      p.pistolAmmoInMag = 0;
-      p.pistolReserveAmmo = 0;
+      p.weaponAmmo = createEmptyWeaponAmmo();
       p.isReloading = false;
       p.stats = createZeroStats();
       idx++;
@@ -941,33 +985,45 @@ export class RoomManager {
       };
     }
 
-    if (itemId === 'pistol' && player.ownsPistol) {
+    const isFirearmItem =
+      itemId === 'pistol' || itemId === 'shotgun' || itemId === 'smg';
+    const ammoTargetWeapon: FirearmId | null =
+      itemId === 'ammo_pack'
+        ? 'pistol'
+        : itemId === 'shotgun_ammo'
+          ? 'shotgun'
+          : itemId === 'smg_ammo'
+            ? 'smg'
+            : null;
+
+    if (isFirearmItem && player.ownedWeapons.includes(itemId)) {
       return {
         roomCode: room.roomCode,
         event: {
           ok: false,
           itemId,
-          reason: 'Ya tienes la Pistola Táctica',
+          reason: `Ya tienes ${SHOP_ITEMS[itemId].name}`,
           creditsRemaining: player.stats.credits,
         },
         roomState: null,
       };
     }
 
-    if (itemId === 'ammo_pack') {
-      if (!player.ownsPistol) {
+    if (ammoTargetWeapon !== null) {
+      if (!player.ownedWeapons.includes(ammoTargetWeapon)) {
         return {
           roomCode: room.roomCode,
           event: {
             ok: false,
             itemId,
-            reason: 'Compra primero la Pistola Táctica',
+            reason: `Compra primero ${SHOP_ITEMS[ammoTargetWeapon].name}`,
             creditsRemaining: player.stats.credits,
           },
           roomState: null,
         };
       }
-      if (player.pistolReserveAmmo >= PISTOL_STATS.reserveMax) {
+      const weaponStats = WEAPON_STATS[ammoTargetWeapon];
+      if (player.weaponAmmo[ammoTargetWeapon].reserve >= weaponStats.reserveMax) {
         return {
           roomCode: room.roomCode,
           event: {
@@ -1040,16 +1096,20 @@ export class RoomManager {
       );
     } else if (itemId === 'boots_upgrade') {
       player.meleeUpgradeLevel += 1;
-    } else if (itemId === 'pistol') {
+    } else if (isFirearmItem) {
       this.cancelPlayerReload(room, socketId);
-      player.ownsPistol = true;
-      player.pistolAmmoInMag = PISTOL_STATS.magSize;
-      player.pistolReserveAmmo = PISTOL_STATS.initialReserve;
-      player.equippedWeapon = 'pistol';
-    } else if (itemId === 'ammo_pack') {
-      player.pistolReserveAmmo = Math.min(
-        PISTOL_STATS.reserveMax,
-        player.pistolReserveAmmo + PISTOL_STATS.ammoPackAmount
+      const weaponStats = WEAPON_STATS[itemId];
+      player.ownedWeapons.push(itemId);
+      player.weaponAmmo[itemId] = {
+        inMag: weaponStats.magSize,
+        reserve: weaponStats.initialReserve,
+      };
+      player.equippedWeapon = itemId;
+    } else if (ammoTargetWeapon !== null) {
+      const weaponStats = WEAPON_STATS[ammoTargetWeapon];
+      player.weaponAmmo[ammoTargetWeapon].reserve = Math.min(
+        weaponStats.reserveMax,
+        player.weaponAmmo[ammoTargetWeapon].reserve + weaponStats.ammoPackAmount
       );
     }
 
@@ -1104,8 +1164,15 @@ export class RoomManager {
     const player = room.players.get(socketId);
     if (!player || !player.isAlive) return null;
 
-    if (weapon !== 'melee' && weapon !== 'pistol') return null;
-    if (weapon === 'pistol' && !player.ownsPistol) return null;
+    if (
+      weapon !== 'melee' &&
+      weapon !== 'pistol' &&
+      weapon !== 'shotgun' &&
+      weapon !== 'smg'
+    ) {
+      return null;
+    }
+    if (!player.ownedWeapons.includes(weapon)) return null;
 
     if (player.equippedWeapon !== weapon) {
       this.cancelPlayerReload(room, socketId);
@@ -1126,14 +1193,19 @@ export class RoomManager {
     if (!room || room.phase !== 'playing') return null;
 
     const player = room.players.get(socketId);
+    if (!player || !player.isAlive || !isFirearm(player.equippedWeapon)) {
+      return null;
+    }
+
+    const weaponId: FirearmId = player.equippedWeapon;
+    const stats = WEAPON_STATS[weaponId];
+    const ammo = player.weaponAmmo[weaponId];
+
     if (
-      !player ||
-      !player.isAlive ||
-      !player.ownsPistol ||
-      player.equippedWeapon !== 'pistol' ||
+      !player.ownedWeapons.includes(weaponId) ||
       player.isReloading ||
-      player.pistolAmmoInMag >= PISTOL_STATS.magSize ||
-      player.pistolReserveAmmo <= 0
+      ammo.inMag >= stats.magSize ||
+      ammo.reserve <= 0
     ) {
       return null;
     }
@@ -1165,17 +1237,15 @@ export class RoomManager {
       if (
         !currentPlayer ||
         !currentPlayer.isAlive ||
-        currentPlayer.equippedWeapon !== 'pistol'
+        currentPlayer.equippedWeapon !== weaponId
       ) {
         return;
       }
 
-      const needed = Math.min(
-        PISTOL_STATS.magSize - currentPlayer.pistolAmmoInMag,
-        currentPlayer.pistolReserveAmmo
-      );
-      currentPlayer.pistolAmmoInMag += needed;
-      currentPlayer.pistolReserveAmmo -= needed;
+      const currentAmmo = currentPlayer.weaponAmmo[weaponId];
+      const needed = Math.min(stats.magSize - currentAmmo.inMag, currentAmmo.reserve);
+      currentAmmo.inMag += needed;
+      currentAmmo.reserve -= needed;
       currentPlayer.isReloading = false;
 
       const now = Date.now();
@@ -1186,7 +1256,7 @@ export class RoomManager {
         playerSync: this.serializePlayerSync(currentRoom, now),
         difficultyScale: { ...currentRoom.difficultyScale },
       });
-    }, PISTOL_STATS.reloadDurationMs);
+    }, stats.reloadDurationMs);
 
     room.reloadTimers.set(socketId, timer);
 
@@ -1204,20 +1274,23 @@ export class RoomManager {
     if (!room || room.phase !== 'playing') return null;
 
     const player = room.players.get(socketId);
-    if (
-      !player ||
-      !player.isAlive ||
-      !player.ownsPistol ||
-      player.equippedWeapon !== 'pistol' ||
-      player.isReloading ||
-      player.pistolAmmoInMag <= 0
-    ) {
+    if (!player || !player.isAlive || !isFirearm(player.equippedWeapon)) {
+      return null;
+    }
+
+    const weaponId: FirearmId = player.equippedWeapon;
+    if (!player.ownedWeapons.includes(weaponId)) return null;
+
+    const stats = WEAPON_STATS[weaponId];
+    const ammo = player.weaponAmmo[weaponId];
+
+    if (player.isReloading || ammo.inMag <= 0) {
       return null;
     }
 
     const now = Date.now();
-    const lastShotAt = room.lastPistolShotByPlayer.get(socketId) ?? 0;
-    if (now - lastShotAt < PISTOL_STATS.fireCooldownMs) {
+    const lastShotAt = room.lastFirearmShotByPlayer.get(socketId) ?? 0;
+    if (now - lastShotAt < stats.fireCooldownMs) {
       return null;
     }
 
@@ -1250,114 +1323,172 @@ export class RoomManager {
       z: player.position.z,
     };
 
-    player.pistolAmmoInMag -= 1;
-    room.lastPistolShotByPlayer.set(socketId, now);
+    ammo.inMag -= 1;
+    room.lastFirearmShotByPlayer.set(socketId, now);
 
     const level = LEVELS[room.sceneId];
-    let closestWallDist: number = PISTOL_STATS.range;
+    const boostMult =
+      now < (room.damageBoostUntilByPlayer.get(player.id) ?? 0)
+        ? BOOST_DAMAGE_MULTIPLIER
+        : 1;
 
-    for (const box of level.blocks) {
-      const t = rayIntersectAABB(
-        origin,
-        dir,
-        box.x - box.w / 2,
-        box.x + box.w / 2,
-        box.y - box.h / 2,
-        box.y + box.h / 2,
-        box.z - box.d / 2,
-        box.z + box.d / 2,
-        closestWallDist
-      );
-      if (t !== null && t < closestWallDist) {
-        closestWallDist = t;
+    const shotHits: ShotHitInfo[] = [];
+    const damageByEnemy = new Map<
+      string,
+      {
+        enemy: EnemyInternal;
+        totalDamage: number;
+        anyHeadshot: boolean;
+        pelletsHit: number;
+      }
+    >();
+
+    for (let pelletIdx = 0; pelletIdx < stats.pellets; pelletIdx++) {
+      const pelletDir = applySpread(dir, stats.spreadRad);
+      let closestWallDist: number = stats.range;
+
+      for (const box of level.blocks) {
+        const t = rayIntersectAABB(
+          origin,
+          pelletDir,
+          box.x - box.w / 2,
+          box.x + box.w / 2,
+          box.y - box.h / 2,
+          box.y + box.h / 2,
+          box.z - box.d / 2,
+          box.z + box.d / 2,
+          closestWallDist
+        );
+        if (t !== null && t < closestWallDist) {
+          closestWallDist = t;
+        }
+      }
+
+      let closestEnemy: EnemyInternal | null = null;
+      let closestEnemyT = closestWallDist;
+
+      for (const enemy of room.enemies.values()) {
+        const enemyStats = ENEMY_STATS[enemy.kind];
+        const t = rayIntersectAABB(
+          origin,
+          pelletDir,
+          enemy.position.x - enemyStats.radius,
+          enemy.position.x + enemyStats.radius,
+          enemy.position.y,
+          enemy.position.y + enemyStats.height,
+          enemy.position.z - enemyStats.radius,
+          enemy.position.z + enemyStats.radius,
+          closestEnemyT
+        );
+        if (t !== null && t < closestEnemyT) {
+          closestEnemyT = t;
+          closestEnemy = enemy;
+        }
+      }
+
+      if (closestEnemy && closestEnemyT < closestWallDist) {
+        const hitPoint: Vec3 = {
+          x: origin.x + pelletDir.x * closestEnemyT,
+          y: origin.y + pelletDir.y * closestEnemyT,
+          z: origin.z + pelletDir.z * closestEnemyT,
+        };
+        const enemyStats = ENEMY_STATS[closestEnemy.kind];
+        const isHeadshot =
+          hitPoint.y >= closestEnemy.position.y + enemyStats.height * (2 / 3);
+        const pelletDamage = Math.round(
+          stats.damage * boostMult * (isHeadshot ? stats.headshotMultiplier : 1)
+        );
+
+        shotHits.push({
+          hitPoint,
+          hitEnemyId: closestEnemy.id,
+          isHeadshot,
+        });
+
+        const existing = damageByEnemy.get(closestEnemy.id);
+        if (existing) {
+          existing.totalDamage += pelletDamage;
+          existing.anyHeadshot = existing.anyHeadshot || isHeadshot;
+          existing.pelletsHit += 1;
+        } else {
+          damageByEnemy.set(closestEnemy.id, {
+            enemy: closestEnemy,
+            totalDamage: pelletDamage,
+            anyHeadshot: isHeadshot,
+            pelletsHit: 1,
+          });
+        }
+      } else {
+        shotHits.push({
+          hitPoint: {
+            x: origin.x + pelletDir.x * closestWallDist,
+            y: origin.y + pelletDir.y * closestWallDist,
+            z: origin.z + pelletDir.z * closestWallDist,
+          },
+          hitEnemyId: null,
+          isHeadshot: false,
+        });
       }
     }
 
-    let closestEnemy: EnemyInternal | null = null;
-    let closestEnemyT = closestWallDist;
+    const hits: EnemyHitEvent[] = [];
 
-    for (const enemy of room.enemies.values()) {
-      const stats = ENEMY_STATS[enemy.kind];
-      const t = rayIntersectAABB(
-        origin,
-        dir,
-        enemy.position.x - stats.radius,
-        enemy.position.x + stats.radius,
-        enemy.position.y,
-        enemy.position.y + stats.height,
-        enemy.position.z - stats.radius,
-        enemy.position.z + stats.radius,
-        closestEnemyT
-      );
-      if (t !== null && t < closestEnemyT) {
-        closestEnemyT = t;
-        closestEnemy = enemy;
-      }
-    }
+    for (const acc of damageByEnemy.values()) {
+      const enemy = acc.enemy;
+      const enemyStats = ENEMY_STATS[enemy.kind];
+      const prevHp = enemy.hp;
+      enemy.hp = Math.max(0, enemy.hp - acc.totalDamage);
+      player.stats.damageDealt += Math.min(prevHp, acc.totalDamage);
 
-    let hit: EnemyHitEvent | null = null;
-    let hitPoint: Vec3;
-    let hitEnemyId: string | null = null;
-    let isHeadshot = false;
-
-    if (closestEnemy && closestEnemyT < closestWallDist) {
-      hitPoint = {
-        x: origin.x + dir.x * closestEnemyT,
-        y: origin.y + dir.y * closestEnemyT,
-        z: origin.z + dir.z * closestEnemyT,
-      };
-      hitEnemyId = closestEnemy.id;
-
-      const stats = ENEMY_STATS[closestEnemy.kind];
-      isHeadshot = hitPoint.y >= closestEnemy.position.y + stats.height * (2 / 3);
-      const boostMult =
-        now < (room.damageBoostUntilByPlayer.get(player.id) ?? 0)
-          ? BOOST_DAMAGE_MULTIPLIER
-          : 1;
-      const damage = Math.round(
-        PISTOL_STATS.damage *
-          boostMult *
-          (isHeadshot ? PISTOL_STATS.headshotMultiplier : 1)
-      );
-
-      const prevHp = closestEnemy.hp;
-      closestEnemy.hp = Math.max(0, closestEnemy.hp - damage);
-      player.stats.damageDealt += Math.min(prevHp, damage);
-
-      const killed = closestEnemy.hp <= 0;
+      const killed = enemy.hp <= 0;
       if (killed) {
         player.stats.kills += 1;
         player.stats.credits +=
-          closestEnemy.kind === 'brute' ? CREDITS_PER_BRUTE : CREDITS_PER_RUNNER;
-        room.enemies.delete(closestEnemy.id);
+          enemy.kind === 'brute' ? CREDITS_PER_BRUTE : CREDITS_PER_RUNNER;
+        room.enemies.delete(enemy.id);
+      } else if (weaponId === 'shotgun' && stats.knockbackDist > 0) {
+        const pushDist =
+          stats.knockbackDist *
+          Math.min(1, acc.pelletsHit / 3) *
+          enemyStats.lightKnockbackScale;
+        const dx = enemy.position.x - player.position.x;
+        const dz = enemy.position.z - player.position.z;
+        const distXZ = Math.hypot(dx, dz);
+        const dirXZ = Math.hypot(dir.x, dir.z) || 1;
+        const pushDirX = distXZ > 0.01 ? dx / distXZ : dir.x / dirXZ;
+        const pushDirZ = distXZ > 0.01 ? dz / distXZ : dir.z / dirXZ;
+        enemy.position.x += pushDirX * pushDist;
+        enemy.position.z += pushDirZ * pushDist;
+        resolveEnemyObstacles(
+          enemy.position,
+          enemyStats.radius,
+          enemyStats.height,
+          level.blocks,
+          level.bounds
+        );
       }
 
-      this.evaluateObjectives(room, 0);
-
-      hit = {
-        enemyId: closestEnemy.id,
+      hits.push({
+        enemyId: enemy.id,
         attackerId: player.id,
-        attackType: 'pistol',
-        hp: closestEnemy.hp,
+        attackType: weaponId,
+        hp: enemy.hp,
         killed,
-        position: { ...closestEnemy.position },
-        isHeadshot,
-        damage,
-      };
-    } else {
-      hitPoint = {
-        x: origin.x + dir.x * closestWallDist,
-        y: origin.y + dir.y * closestWallDist,
-        z: origin.z + dir.z * closestWallDist,
-      };
+        position: { ...enemy.position },
+        isHeadshot: acc.anyHeadshot,
+        damage: acc.totalDamage,
+      });
+    }
+
+    if (hits.length > 0) {
+      this.evaluateObjectives(room, 0);
     }
 
     const shot: ShotFiredEvent = {
       shooterId: player.id,
+      weaponId,
       origin,
-      hitPoint,
-      hitEnemyId,
-      isHeadshot,
+      hits: shotHits,
     };
 
     const worldTick: WorldTickEvent = {
@@ -1371,7 +1502,7 @@ export class RoomManager {
     return {
       roomCode,
       shot,
-      hit,
+      hits,
       worldTick,
     };
   }
@@ -1448,7 +1579,7 @@ export class RoomManager {
     room.staminaBoostUntilByPlayer.clear();
     room.lastLightAttackByPlayer.clear();
     room.lastKickAttackByPlayer.clear();
-    room.lastPistolShotByPlayer.clear();
+    room.lastFirearmShotByPlayer.clear();
     room.reloadGenByPlayer.clear();
     this.rooms.delete(room.roomCode);
   }
@@ -1947,6 +2078,8 @@ export class RoomManager {
       ...p,
       position: { ...p.position },
       inventory: { ...p.inventory },
+      ownedWeapons: [...p.ownedWeapons],
+      weaponAmmo: cloneWeaponAmmo(p.weaponAmmo),
       damageBoostRemainingMs: Math.max(
         0,
         (room.damageBoostUntilByPlayer.get(p.id) ?? 0) - now
@@ -1975,10 +2108,9 @@ export class RoomManager {
       ),
       medkits: p.inventory.medkits,
       meleeUpgradeLevel: p.meleeUpgradeLevel,
+      ownedWeapons: [...p.ownedWeapons],
       equippedWeapon: p.equippedWeapon,
-      ownsPistol: p.ownsPistol,
-      pistolAmmoInMag: p.pistolAmmoInMag,
-      pistolReserveAmmo: p.pistolReserveAmmo,
+      weaponAmmo: cloneWeaponAmmo(p.weaponAmmo),
       isReloading: p.isReloading,
     }));
   }

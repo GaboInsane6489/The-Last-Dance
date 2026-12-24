@@ -20,9 +20,12 @@ Plan incremental de cortes verticales cortos enfocados en validar el **Alpha de 
 | **GitHub, `README.md`, Licencia y Despliegue Real** | Hito 13 | Completado |
 | **Arsenal Primitivo I (Pistola Hitscan, Recarga `R` y Tienda)** | Hito 14 | Completado |
 | **Identidad Visual de GitHub, Logo SVG, Favicon y README Neón** | Hito 14.5 | Completado |
-| **Arsenal Primitivo II (Escopeta y Rifle/SMG + Inventario)** | Hito 15 | Planificado (Siguiente: Hito 15) |
-| **XP/Habilidades, Arquetipos, Riesgo/Revive y Enemigos** | Hitos 16 – 19 | Planificados |
-| **Mundo 2 + Bosses, Enemigos Voladores y Cierre de Alpha** | Hitos 20 – 22 | Planificados |
+| **Arsenal Primitivo II (Escopeta, Rifle/SMG y Gestión de Arsenal)** | Hito 15 | Completado |
+| **HUD Minimalista + Árbol de Habilidades Global y por Arma** | Hito 16 | Planificado (Siguiente: Hito 16) |
+| **Enemigo `climber`, Detección/Alerta y Ruido de Disparo** | Hito 17 | Planificado |
+| **Verticalidad Avanzada (Multipiso, Ascensores y Tirolinas)** | Hito 18 | Planificado |
+| **Investigación y Optimización de Performance** | Hito 19 | Planificado |
+| **Secuencias, 4 Arquetipos, Mundo 2 + Bosses, Voladores y BD/`.glb`** | Hito 20+ | Planificado |
 
 ---
 
@@ -42,35 +45,30 @@ Plan incremental de cortes verticales cortos enfocados en validar el **Alpha de 
 - [x] **Hito 12**: Panel de **Opciones (`O`)** con 5 micro-pestañas y persistencia defensiva en `localStorage` (`userSettings.ts`), **Tienda de Sesión autoritativa (`B`)** sin doble gasto (`SHOP_ITEMS`) y **botiquín portátil (`Q`)** (`+45 HP`, máx. `2`).
 - [x] **Hito 13**: Repositorio GitHub, `README.md`, Licencia MIT (`LICENSE`), scripts raíz de producción, normalización multi-origen de `CORS_ORIGIN`, `GET /health` enriquecido y manifiestos de despliegue (`render.yaml`, `client/vercel.json`, `docs/DEPLOYMENT.md`).
 - [x] **Hito 14**: Arsenal Primitivo I — `WeaponId = 'melee' | 'pistol'`, `PISTOL_STATS` (`45` daño, `320 ms` cooldown, `28 m` alcance, cargador `12`, reserva máx. `48`, recarga `1350 ms`, *headshot* `x1.5`), raycast analítico AABB contra `level.blocks` y enemigos vivos, recarga segura (`reloadTimers` + `reloadGenByPlayer` + `roundGeneration`), viewmodel con retroceso/*muzzle flash*, trazadores (`shot_fired`), audio (`playPistolShot`/`playPistolEmpty`/`playReload`) e integración en Tienda (`pistol` `60 ₡`, `ammo_pack` `35 ₡`).
+- [x] **Hito 14.5**: Identidad Visual de GitHub, Logo SVG, Favicon y README Neón — banner SVG principal, separadores vectoriales, iconos SVG en `docs/assets/icons/`, favicon, rediseño integral de `README.md` sin emojis con badges `shields.io` y enlaces en vivo a Vercel y Render, y Licencia MIT actualizada.
 
 ---
 
 ## Hito Actual (Completado)
 
-- [x] **Hito 14.5 — Identidad Visual de GitHub, Logo SVG, Favicon y README Neón** *(Completado)*
-  - Banner SVG principal, separadores vectoriales, iconos SVG en `docs/assets/icons/` y favicon para el cliente web.
-  - Rediseño integral de `README.md` sin emojis con badges `shields.io` (`for-the-badge` / `flat-square`), enlaces en vivo a Vercel y Render, tabla actualizada hasta Hito 14 y controles completos.
-  - Licencia MIT pulida (`Copyright (c) 2026 GaboInsane6489 / The Last Dance`) y documentación viva sincronizada.
+- [x] **Hito 15 — Arsenal Primitivo II: Escopeta, Rifle/SMG y Gestión de Arsenal** *(Completado)*
+  - `WeaponId = 'melee' | 'pistol' | 'shotgun' | 'smg'`, `FirearmId`, tabla unificada `WEAPON_STATS` y gestión de arsenal mediante `ownedWeapons` + `weaponAmmo`.
+  - Dispersión autoritativa en servidor (`applySpread`) con 6 perdigones de escopeta agrupados en un único evento `shot_fired.hits` + empuje (*knockback*), y ráfaga automática de SMG a `110 ms`.
+  - Viewmodels primitivos, cambio rápido `1–4` + rueda del mouse, sonidos procedurales `playShotgunShot` y `playSmgShot`, y Tienda de Sesión (`B`) agrupada en *Armas/Munición* (`shotgun` `95 ₡`, `shotgun_ammo` `40 ₡`, `smg` `115 ₡`, `smg_ammo` `40 ₡`) y *Suministros*.
 
 ---
 
-## Hitos Planificados (Hito 15 – Hito 22)
+## Hitos Planificados (Hito 16 – Hito 20+)
 
-- [ ] **Hito 15 — Arsenal Primitivo II (*Escopeta* y *Rifle/SMG* + gestión de arsenal/inventario de sesión)** *(Siguiente)*
-  - Expansión del arsenal primitivo con roles diferenciados (corto alcance con dispersión vs fuego sostenido), cambio rápido de armas y gestión de arsenal/inventario durante la sesión.
-- [ ] **Hito 16 — XP de sesión, niveles y Menú de Habilidades y Mejoras**
-  - Progresión dentro de la misma partida (sin persistencia aún): ganar XP por bajas/objetivos, subir niveles de sesión y acceder a un **Menú de Habilidades y Mejoras** para subir daño y niveles de habilidades.
-- [ ] **Hito 17 — 4 Arquetipos / Personajes jugables con habilidades únicas**
-  - Selección de **4 Arquetipos / Personajes jugables** diferenciados desde el Lobby, cada uno con habilidades activas/pasivas y funcionalidades cooperativas únicas.
-- [ ] **Hito 18 — Preparación recomendada, clasificación de riesgo, `% de éxito` orientativo y Revivir compañeros en campo**
-  - Indicador de preparación recomendada (no bloqueante), clasificación de riesgo por escenario (`Fácil / Normal / Difícil / Extremo / Infierno`) y `% de éxito` orientativo según el equipo actual.
-  - Estado derribado con mecánica cooperativa de **Revivir compañeros en campo** utilizando kits de reanimación comprados en la tienda de sesión.
-- [ ] **Hito 19 — Nuevos enemigos (`spitter` y `bomber`) + oleadas/eventos de alarma**
-  - Enemigo a distancia (`spitter`) para presionar posiciones elevadas y enemigo explosivo (`bomber`) para romper agrupaciones, combinados con picos controlados de tensión (oleadas y eventos de alarma).
-- [ ] **Hito 20 — Mundo 2 (`scene_6`–`scene_10`), cadenas de objetivos, enemigos con salto moderado y Bosses periódicos**
-  - **Mundo 1 (`scene_1`–`scene_5`) permanece explícitamente sin bosses y con enemigos simples.**
-  - **Mundo 2 (`scene_6`–`scene_10`)** introduce cadenas/secuencias de objetivos dentro del mismo escenario, enemigos sencillos con salto/escalado moderado y **Bosses periódicos** que otorgan recompensas valiosas.
-- [ ] **Hito 21 — Enemigos voladores equilibrados, IA de navegación/altura y Playtest real con 4 amigos**
-  - Introducción de **enemigos voladores** equilibrados junto con IA mejorada de navegación y control de altura, validados mediante sesiones de **playtest real por internet con 4 amigos**.
-- [ ] **Hito 22 — Cierre de Alpha de Gameplay**
-  - Consolidación de métricas, balance y hallazgos de playtest, junto con la decisión formal de paso a **persistencia (evaluar Supabase/BD)** y **fase visual final (`.glb`, animaciones y entorno)**.
+- [ ] **Hito 16 — HUD minimalista + Árbol de habilidades global y por arma (con niveles de arma en sesión)** *(Siguiente)*
+  - Rediseño del HUD a una presentación más limpia y minimalista durante la partida.
+  - Árbol de habilidades global y por arma con niveles de arma acumulables dentro de la sesión.
+- [ ] **Hito 17 — Enemigo `climber` + sistema de detección/alerta (`idle -> alert -> chase`) y ruido de disparo**
+  - Nuevo tipo de enemigo `climber` capaz de trepar posiciones elevadas (`1` en `scene_4`, `2` en `scene_5`).
+  - Máquina de estados de detección/alerta (`idle -> alert -> chase`) sensible a línea de visión y ruido de disparo.
+- [ ] **Hito 18 — Verticalidad avanzada (edificios multipiso, ascensores simples y tirolinas) + expansión de mapas**
+  - Incorporación de estructuras multipiso, ascensores simples y tirolinas para explotar al máximo el parkour y el posicionamiento táctico en mapas expandidos.
+- [ ] **Hito 19 — Investigación y optimización de performance (`InstancedMesh`, deltas de red, `docs/PERFORMANCE.md`)**
+  - Perfilado y optimización de renderizado (`InstancedMesh`) y tráfico de red (deltas compactos), documentando métricas y decisiones en `docs/PERFORMANCE.md`.
+- [ ] **Hito 20+ — Secuencias de objetivos, 4 Arquetipos jugables, Mundo 2 (`scene_6`–`scene_10`) con Bosses, enemigos voladores y evaluación de Supabase/BD + `.glb`**
+  - Secuencias/cadenas de objetivos, selección de 4 Arquetipos jugables, Mundo 2 (`scene_6`–`scene_10`) con Bosses periódicos (manteniendo Mundo 1 sin bosses), enemigos voladores equilibrados y evaluación final de persistencia (Supabase/BD) y fase visual (`.glb`).
