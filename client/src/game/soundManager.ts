@@ -641,6 +641,106 @@ export class SoundManager {
     });
   }
 
+  playPistolShot(volumeScale = 1): void {
+    this.withAudio((ctx, dest) => {
+      const now = ctx.currentTime;
+      const vol = Math.max(0.1, Math.min(1, volumeScale));
+
+      // Punchy low thump
+      const thump = ctx.createOscillator();
+      thump.type = 'triangle';
+      thump.frequency.setValueAtTime(195, now);
+      thump.frequency.exponentialRampToValueAtTime(42, now + 0.1);
+
+      const thumpGain = ctx.createGain();
+      thumpGain.gain.setValueAtTime(0.62 * vol, now);
+      thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+
+      thump.connect(thumpGain).connect(dest);
+      thump.start(now);
+      thump.stop(now + 0.12);
+
+      // Crisp short white-noise crack
+      const crack = ctx.createBufferSource();
+      crack.buffer = this.createNoiseBuffer(ctx, 0.085);
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(2200, now);
+      filter.frequency.exponentialRampToValueAtTime(750, now + 0.085);
+      filter.Q.value = 0.85;
+
+      const crackGain = ctx.createGain();
+      crackGain.gain.setValueAtTime(0.55 * vol, now);
+      crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+
+      crack.connect(filter).connect(crackGain).connect(dest);
+      crack.start(now);
+    });
+  }
+
+  playPistolEmpty(): void {
+    this.withAudio((ctx, dest) => {
+      const now = ctx.currentTime;
+
+      const click = ctx.createBufferSource();
+      click.buffer = this.createNoiseBuffer(ctx, 0.03);
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(3200, now);
+      filter.Q.value = 3.0;
+
+      const clickGain = ctx.createGain();
+      clickGain.gain.setValueAtTime(0.28, now);
+      clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+
+      click.connect(filter).connect(clickGain).connect(dest);
+      click.start(now);
+
+      const ping = ctx.createOscillator();
+      ping.type = 'square';
+      ping.frequency.setValueAtTime(1450, now);
+      ping.frequency.exponentialRampToValueAtTime(920, now + 0.028);
+
+      const pingGain = ctx.createGain();
+      pingGain.gain.setValueAtTime(0.12, now);
+      pingGain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+
+      ping.connect(pingGain).connect(dest);
+      ping.start(now);
+      ping.stop(now + 0.035);
+    });
+  }
+
+  playReload(): void {
+    this.withAudio((ctx, dest) => {
+      const now = ctx.currentTime;
+      const clicks = [
+        { offset: 0, freq: 1850, gain: 0.24 },
+        { offset: 0.11, freq: 2650, gain: 0.3 },
+      ];
+
+      for (const item of clicks) {
+        const start = now + item.offset;
+        const noise = ctx.createBufferSource();
+        noise.buffer = this.createNoiseBuffer(ctx, 0.045);
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(item.freq, start);
+        filter.Q.value = 2.4;
+
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(item.gain, start);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.045);
+
+        noise.connect(filter).connect(gain).connect(dest);
+        noise.start(start);
+      }
+    });
+  }
+
   dispose(): void {
     if (typeof window !== 'undefined' && this.unlockBound) {
       window.removeEventListener('pointerdown', this.handleUserGesture);

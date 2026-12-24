@@ -10,6 +10,20 @@ export type EnemyKind = 'runner' | 'brute';
 
 export type AttackType = 'light' | 'kick';
 
+export type WeaponId = 'melee' | 'pistol';
+
+export const PISTOL_STATS = {
+  damage: 45,
+  fireCooldownMs: 320,
+  range: 28,
+  magSize: 12,
+  reserveMax: 48,
+  initialReserve: 24,
+  ammoPackAmount: 24,
+  reloadDurationMs: 1350,
+  headshotMultiplier: 1.5,
+} as const;
+
 export type RoomPhase = 'lobby' | 'playing' | 'victory';
 
 export interface PlayerMatchStats {
@@ -25,7 +39,9 @@ export type ShopItemId =
   | 'medkit_pack'
   | 'damage_tonic'
   | 'stamina_tonic'
-  | 'boots_upgrade';
+  | 'boots_upgrade'
+  | 'pistol'
+  | 'ammo_pack';
 
 export interface ShopItemDefinition {
   id: ShopItemId;
@@ -65,6 +81,11 @@ export interface PlayerState {
   staminaBoostRemainingMs: number;
   inventory: PlayerInventory;
   meleeUpgradeLevel: number;
+  equippedWeapon: WeaponId;
+  ownsPistol: boolean;
+  pistolAmmoInMag: number;
+  pistolReserveAmmo: number;
+  isReloading: boolean;
   stats: PlayerMatchStats;
 }
 
@@ -125,6 +146,11 @@ export interface PlayerTickSync {
   staminaBoostRemainingMs: number;
   medkits: number;
   meleeUpgradeLevel: number;
+  equippedWeapon: WeaponId;
+  ownsPistol: boolean;
+  pistolAmmoInMag: number;
+  pistolReserveAmmo: number;
+  isReloading: boolean;
 }
 
 export type ObjectiveType = 'eliminate_enemies' | 'collect_items' | 'hold_zone';
@@ -221,6 +247,23 @@ export interface PlayerAttackPayload {
   attackType: AttackType;
 }
 
+export interface SwitchWeaponPayload {
+  weapon: WeaponId;
+}
+
+export interface PlayerShootPayload {
+  origin: Vec3;
+  direction: Vec3;
+}
+
+export interface ShotFiredEvent {
+  shooterId: string;
+  origin: Vec3;
+  hitPoint: Vec3;
+  hitEnemyId: string | null;
+  isHeadshot: boolean;
+}
+
 export interface PlayerMovedEvent {
   id: string;
   position: Vec3;
@@ -265,10 +308,12 @@ export interface PlayerRespawnedEvent {
 export interface EnemyHitEvent {
   enemyId: string;
   attackerId: string;
-  attackType: AttackType;
+  attackType: AttackType | 'pistol';
   hp: number;
   killed: boolean;
   position: Vec3;
+  isHeadshot?: boolean;
+  damage?: number;
 }
 
 export interface PortalUnlockedEvent {
@@ -313,6 +358,9 @@ export interface ClientToServerEvents {
   restart_run: () => void;
   buy_shop_item: (payload: BuyShopItemPayload) => void;
   use_medkit: () => void;
+  switch_weapon: (payload: SwitchWeaponPayload) => void;
+  player_shoot: (payload: PlayerShootPayload) => void;
+  reload_weapon: () => void;
 }
 
 export interface ServerToClientEvents {
@@ -334,6 +382,7 @@ export interface ServerToClientEvents {
   scene_bonus_awarded: (summary: LevelBonusSummary) => void;
   run_completed: (event: RunCompletedEvent) => void;
   shop_purchase_result: (event: ShopPurchaseResultEvent) => void;
+  shot_fired: (event: ShotFiredEvent) => void;
 }
 
 export const MAX_PLAYERS_PER_ROOM = 4;
@@ -455,6 +504,19 @@ export const SHOP_ITEMS: Record<ShopItemId, ShopItemDefinition> = {
     description: 'Mejora melee: +10% daño permanente en esta sesión. Máx. nivel 2.',
     cost: 120,
     maxStack: SHOP_MELEE_UPGRADE_MAX,
+  },
+  pistol: {
+    id: 'pistol',
+    name: 'Pistola Táctica',
+    description: 'Desbloquea arma [2] hitscan (12/24 balas). Compra única en la sesión.',
+    cost: 60,
+    maxStack: 1,
+  },
+  ammo_pack: {
+    id: 'ammo_pack',
+    name: 'Caja de Munición (+24)',
+    description: 'Añade +24 balas a la reserva de la Pistola (máx. 48).',
+    cost: 35,
   },
 };
 

@@ -18,11 +18,13 @@ import {
   OBJECTIVE_ITEM_PICKUP_RADIUS,
   PICKUP_HEAL_AMOUNT,
   PICKUP_RADIUS,
+  PISTOL_STATS,
   PLAYER_ATTACK_ARC_COS,
   PLAYER_ATTACK_COOLDOWN_MS,
   PLAYER_ATTACK_DAMAGE,
   PLAYER_ATTACK_RANGE,
   PLAYER_COLORS,
+  PLAYER_EYE_HEIGHT,
   PLAYER_HEIGHT,
   PLAYER_KICK_COOLDOWN_MS,
   PLAYER_KICK_DAMAGE,
@@ -62,6 +64,7 @@ import {
   type PlayerMatchStats,
   type PlayerMovedEvent,
   type PlayerRespawnedEvent,
+  type PlayerShootPayload,
   type PlayerState,
   type PlayerTickSync,
   type PlayerTransformPayload,
@@ -73,9 +76,11 @@ import {
   type SceneId,
   type ShopItemId,
   type ShopPurchaseResultEvent,
+  type ShotFiredEvent,
   type SupplyCrateState,
   type TeamWipeEvent,
   type Vec3,
+  type WeaponId,
   type WorldTickEvent,
 } from '@tld/shared';
 
@@ -129,6 +134,9 @@ interface RoomInternal {
   staminaBoostUntilByPlayer: Map<string, number>;
   lastLightAttackByPlayer: Map<string, number>;
   lastKickAttackByPlayer: Map<string, number>;
+  lastPistolShotByPlayer: Map<string, number>;
+  reloadTimers: Map<string, ReturnType<typeof setTimeout>>;
+  reloadGenByPlayer: Map<string, number>;
   respawnTimers: Map<string, ReturnType<typeof setTimeout>>;
   tickTimer: ReturnType<typeof setInterval> | null;
   enemySeq: number;
@@ -200,6 +208,13 @@ export interface BuyShopItemResult {
   roomState: RoomState | null;
 }
 
+export interface ShootResult {
+  roomCode: string;
+  shot: ShotFiredEvent;
+  hit: EnemyHitEvent | null;
+  worldTick: WorldTickEvent;
+}
+
 function createZeroStats(): PlayerMatchStats {
   return {
     kills: 0,
@@ -220,6 +235,47 @@ function isFiniteNumber(value: unknown): value is number {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+function rayIntersectAABB(
+  origin: Vec3,
+  dir: Vec3,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  minZ: number,
+  maxZ: number,
+  maxDist: number
+): number | null {
+  let tMin = 0;
+  let tMax = maxDist;
+
+  const axes: Array<[number, number, number, number]> = [
+    [origin.x, dir.x, minX, maxX],
+    [origin.y, dir.y, minY, maxY],
+    [origin.z, dir.z, minZ, maxZ],
+  ];
+
+  for (const [o, d, minB, maxB] of axes) {
+    if (Math.abs(d) < 1e-8) {
+      if (o < minB || o > maxB) return null;
+    } else {
+      const invD = 1 / d;
+      let t1 = (minB - o) * invD;
+      let t2 = (maxB - o) * invD;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      tMin = Math.max(tMin, t1);
+      tMax = Math.min(tMax, t2);
+      if (tMin > tMax) return null;
+    }
+  }
+
+  return tMin >= 0 && tMin <= maxDist ? tMin : null;
 }
 
 function resolveEnemyObstacles(
@@ -307,6 +363,9 @@ export class RoomManager {
         staminaBoostUntilByPlayer: new Map(),
         lastLightAttackByPlayer: new Map(),
         lastKickAttackByPlayer: new Map(),
+        lastPistolShotByPlayer: new Map(),
+        reloadTimers: new Map(),
+        reloadGenByPlayer: new Map(),
         respawnTimers: new Map(),
         tickTimer: null,
         enemySeq: 0,
@@ -349,6 +408,11 @@ export class RoomManager {
       staminaBoostRemainingMs: 0,
       inventory: { medkits: 0 },
       meleeUpgradeLevel: 0,
+      equippedWeapon: 'melee',
+      ownsPistol: false,
+      pistolAmmoInMag: 0,
+      pistolReserveAmmo: 0,
+      isReloading: false,
       stats: createZeroStats(),
     };
 
@@ -386,8 +450,11 @@ export class RoomManager {
       room.respawnTimers.delete(socketId);
     }
 
+    this.cancelPlayerReload(room, socketId);
+    room.reloadGenByPlayer.delete(socketId);
     room.lastLightAttackByPlayer.delete(socketId);
     room.lastKickAttackByPlayer.delete(socketId);
+    room.lastPistolShotByPlayer.delete(socketId);
     room.damageBoostUntilByPlayer.delete(socketId);
     room.staminaBoostUntilByPlayer.delete(socketId);
     room.players.delete(socketId);
@@ -463,8 +530,10 @@ export class RoomManager {
 
     room.roundGeneration += 1;
     this.clearAllRespawnTimers(room);
+    this.clearAllReloadTimers(room);
     room.lastLightAttackByPlayer.clear();
     room.lastKickAttackByPlayer.clear();
+    room.lastPistolShotByPlayer.clear();
     room.damageBoostUntilByPlayer.clear();
     room.staminaBoostUntilByPlayer.clear();
     room.sceneId = sceneId;
@@ -487,6 +556,11 @@ export class RoomManager {
       p.staminaBoostRemainingMs = 0;
       p.inventory = { medkits: 0 };
       p.meleeUpgradeLevel = 0;
+      p.equippedWeapon = 'melee';
+      p.ownsPistol = false;
+      p.pistolAmmoInMag = 0;
+      p.pistolReserveAmmo = 0;
+      p.isReloading = false;
       p.stats = createZeroStats();
       idx++;
     }
@@ -513,6 +587,7 @@ export class RoomManager {
 
     room.roundGeneration += 1;
     this.clearAllRespawnTimers(room);
+    this.clearAllReloadTimers(room);
     this.stopRoomTickLoop(room);
     room.enemies.clear();
     room.pickups.clear();
@@ -524,6 +599,7 @@ export class RoomManager {
     room.staminaBoostUntilByPlayer.clear();
     room.lastLightAttackByPlayer.clear();
     room.lastKickAttackByPlayer.clear();
+    room.lastPistolShotByPlayer.clear();
     room.phase = 'lobby';
     room.portalUnlocked = false;
     room.completedElapsedMs = null;
@@ -536,6 +612,11 @@ export class RoomManager {
       p.staminaBoostRemainingMs = 0;
       p.inventory = { medkits: 0 };
       p.meleeUpgradeLevel = 0;
+      p.equippedWeapon = 'melee';
+      p.ownsPistol = false;
+      p.pistolAmmoInMag = 0;
+      p.pistolReserveAmmo = 0;
+      p.isReloading = false;
     }
 
     return {
@@ -633,6 +714,7 @@ export class RoomManager {
       room.roundGeneration += 1;
 
       this.clearAllRespawnTimers(room);
+      this.clearAllReloadTimers(room);
 
       let idx = 0;
       for (const p of room.players.values()) {
@@ -747,6 +829,7 @@ export class RoomManager {
         hp: enemy.hp,
         killed,
         position: { ...enemy.position },
+        damage: attackDamage,
       });
     }
 
@@ -781,6 +864,7 @@ export class RoomManager {
 
     room.roundGeneration += 1;
     this.clearAllRespawnTimers(room);
+    this.clearAllReloadTimers(room);
     room.phase = 'playing';
     room.completedElapsedMs = null;
     room.runStartedAt = now;
@@ -789,6 +873,7 @@ export class RoomManager {
     room.lastSceneChangeAt = now;
     room.lastLightAttackByPlayer.clear();
     room.lastKickAttackByPlayer.clear();
+    room.lastPistolShotByPlayer.clear();
     room.damageBoostUntilByPlayer.clear();
     room.staminaBoostUntilByPlayer.clear();
 
@@ -805,6 +890,11 @@ export class RoomManager {
       p.staminaBoostRemainingMs = 0;
       p.inventory = { medkits: 0 };
       p.meleeUpgradeLevel = 0;
+      p.equippedWeapon = 'melee';
+      p.ownsPistol = false;
+      p.pistolAmmoInMag = 0;
+      p.pistolReserveAmmo = 0;
+      p.isReloading = false;
       p.stats = createZeroStats();
       idx++;
     }
@@ -849,6 +939,46 @@ export class RoomManager {
         },
         roomState: null,
       };
+    }
+
+    if (itemId === 'pistol' && player.ownsPistol) {
+      return {
+        roomCode: room.roomCode,
+        event: {
+          ok: false,
+          itemId,
+          reason: 'Ya tienes la Pistola Táctica',
+          creditsRemaining: player.stats.credits,
+        },
+        roomState: null,
+      };
+    }
+
+    if (itemId === 'ammo_pack') {
+      if (!player.ownsPistol) {
+        return {
+          roomCode: room.roomCode,
+          event: {
+            ok: false,
+            itemId,
+            reason: 'Compra primero la Pistola Táctica',
+            creditsRemaining: player.stats.credits,
+          },
+          roomState: null,
+        };
+      }
+      if (player.pistolReserveAmmo >= PISTOL_STATS.reserveMax) {
+        return {
+          roomCode: room.roomCode,
+          event: {
+            ok: false,
+            itemId,
+            reason: 'Munición de reserva al máximo',
+            creditsRemaining: player.stats.credits,
+          },
+          roomState: null,
+        };
+      }
     }
 
     const item = SHOP_ITEMS[itemId];
@@ -910,6 +1040,17 @@ export class RoomManager {
       );
     } else if (itemId === 'boots_upgrade') {
       player.meleeUpgradeLevel += 1;
+    } else if (itemId === 'pistol') {
+      this.cancelPlayerReload(room, socketId);
+      player.ownsPistol = true;
+      player.pistolAmmoInMag = PISTOL_STATS.magSize;
+      player.pistolReserveAmmo = PISTOL_STATS.initialReserve;
+      player.equippedWeapon = 'pistol';
+    } else if (itemId === 'ammo_pack') {
+      player.pistolReserveAmmo = Math.min(
+        PISTOL_STATS.reserveMax,
+        player.pistolReserveAmmo + PISTOL_STATS.ammoPackAmount
+      );
     }
 
     return {
@@ -953,6 +1094,288 @@ export class RoomManager {
     };
   }
 
+  switchWeapon(socketId: string, weapon: WeaponId): RoomUpdateResult | null {
+    const roomCode = this.socketToRoom.get(socketId);
+    if (!roomCode) return null;
+
+    const room = this.rooms.get(roomCode);
+    if (!room || room.phase !== 'playing') return null;
+
+    const player = room.players.get(socketId);
+    if (!player || !player.isAlive) return null;
+
+    if (weapon !== 'melee' && weapon !== 'pistol') return null;
+    if (weapon === 'pistol' && !player.ownsPistol) return null;
+
+    if (player.equippedWeapon !== weapon) {
+      this.cancelPlayerReload(room, socketId);
+      player.equippedWeapon = weapon;
+    }
+
+    return {
+      roomCode: room.roomCode,
+      roomState: this.toRoomState(room),
+    };
+  }
+
+  reloadWeapon(socketId: string): RoomUpdateResult | null {
+    const roomCode = this.socketToRoom.get(socketId);
+    if (!roomCode) return null;
+
+    const room = this.rooms.get(roomCode);
+    if (!room || room.phase !== 'playing') return null;
+
+    const player = room.players.get(socketId);
+    if (
+      !player ||
+      !player.isAlive ||
+      !player.ownsPistol ||
+      player.equippedWeapon !== 'pistol' ||
+      player.isReloading ||
+      player.pistolAmmoInMag >= PISTOL_STATS.magSize ||
+      player.pistolReserveAmmo <= 0
+    ) {
+      return null;
+    }
+
+    const existingTimer = room.reloadTimers.get(socketId);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      room.reloadTimers.delete(socketId);
+    }
+
+    player.isReloading = true;
+    const expectedRoomGen = room.roundGeneration;
+    const expectedReloadGen = (room.reloadGenByPlayer.get(socketId) ?? 0) + 1;
+    room.reloadGenByPlayer.set(socketId, expectedReloadGen);
+
+    const timer = setTimeout(() => {
+      room.reloadTimers.delete(socketId);
+      const currentRoom = this.rooms.get(room.roomCode);
+      if (
+        !currentRoom ||
+        currentRoom.phase !== 'playing' ||
+        currentRoom.roundGeneration !== expectedRoomGen ||
+        currentRoom.reloadGenByPlayer.get(socketId) !== expectedReloadGen
+      ) {
+        return;
+      }
+
+      const currentPlayer = currentRoom.players.get(socketId);
+      if (
+        !currentPlayer ||
+        !currentPlayer.isAlive ||
+        currentPlayer.equippedWeapon !== 'pistol'
+      ) {
+        return;
+      }
+
+      const needed = Math.min(
+        PISTOL_STATS.magSize - currentPlayer.pistolAmmoInMag,
+        currentPlayer.pistolReserveAmmo
+      );
+      currentPlayer.pistolAmmoInMag += needed;
+      currentPlayer.pistolReserveAmmo -= needed;
+      currentPlayer.isReloading = false;
+
+      const now = Date.now();
+      this.callbacks.onWorldTick(currentRoom.roomCode, {
+        enemies: this.serializeEnemies(currentRoom, now),
+        objectives: this.serializeObjectives(currentRoom),
+        crates: this.serializeCrates(currentRoom),
+        playerSync: this.serializePlayerSync(currentRoom, now),
+        difficultyScale: { ...currentRoom.difficultyScale },
+      });
+    }, PISTOL_STATS.reloadDurationMs);
+
+    room.reloadTimers.set(socketId, timer);
+
+    return {
+      roomCode: room.roomCode,
+      roomState: this.toRoomState(room),
+    };
+  }
+
+  handlePlayerShoot(socketId: string, payload: PlayerShootPayload): ShootResult | null {
+    const roomCode = this.socketToRoom.get(socketId);
+    if (!roomCode) return null;
+
+    const room = this.rooms.get(roomCode);
+    if (!room || room.phase !== 'playing') return null;
+
+    const player = room.players.get(socketId);
+    if (
+      !player ||
+      !player.isAlive ||
+      !player.ownsPistol ||
+      player.equippedWeapon !== 'pistol' ||
+      player.isReloading ||
+      player.pistolAmmoInMag <= 0
+    ) {
+      return null;
+    }
+
+    const now = Date.now();
+    const lastShotAt = room.lastPistolShotByPlayer.get(socketId) ?? 0;
+    if (now - lastShotAt < PISTOL_STATS.fireCooldownMs) {
+      return null;
+    }
+
+    if (
+      !payload ||
+      !payload.direction ||
+      !isFiniteNumber(payload.direction.x) ||
+      !isFiniteNumber(payload.direction.y) ||
+      !isFiniteNumber(payload.direction.z)
+    ) {
+      return null;
+    }
+
+    const dirLen = Math.hypot(
+      payload.direction.x,
+      payload.direction.y,
+      payload.direction.z
+    );
+    if (dirLen < 1e-6) return null;
+
+    const dir: Vec3 = {
+      x: payload.direction.x / dirLen,
+      y: payload.direction.y / dirLen,
+      z: payload.direction.z / dirLen,
+    };
+
+    const origin: Vec3 = {
+      x: player.position.x,
+      y: player.position.y + PLAYER_EYE_HEIGHT,
+      z: player.position.z,
+    };
+
+    player.pistolAmmoInMag -= 1;
+    room.lastPistolShotByPlayer.set(socketId, now);
+
+    const level = LEVELS[room.sceneId];
+    let closestWallDist: number = PISTOL_STATS.range;
+
+    for (const box of level.blocks) {
+      const t = rayIntersectAABB(
+        origin,
+        dir,
+        box.x - box.w / 2,
+        box.x + box.w / 2,
+        box.y - box.h / 2,
+        box.y + box.h / 2,
+        box.z - box.d / 2,
+        box.z + box.d / 2,
+        closestWallDist
+      );
+      if (t !== null && t < closestWallDist) {
+        closestWallDist = t;
+      }
+    }
+
+    let closestEnemy: EnemyInternal | null = null;
+    let closestEnemyT = closestWallDist;
+
+    for (const enemy of room.enemies.values()) {
+      const stats = ENEMY_STATS[enemy.kind];
+      const t = rayIntersectAABB(
+        origin,
+        dir,
+        enemy.position.x - stats.radius,
+        enemy.position.x + stats.radius,
+        enemy.position.y,
+        enemy.position.y + stats.height,
+        enemy.position.z - stats.radius,
+        enemy.position.z + stats.radius,
+        closestEnemyT
+      );
+      if (t !== null && t < closestEnemyT) {
+        closestEnemyT = t;
+        closestEnemy = enemy;
+      }
+    }
+
+    let hit: EnemyHitEvent | null = null;
+    let hitPoint: Vec3;
+    let hitEnemyId: string | null = null;
+    let isHeadshot = false;
+
+    if (closestEnemy && closestEnemyT < closestWallDist) {
+      hitPoint = {
+        x: origin.x + dir.x * closestEnemyT,
+        y: origin.y + dir.y * closestEnemyT,
+        z: origin.z + dir.z * closestEnemyT,
+      };
+      hitEnemyId = closestEnemy.id;
+
+      const stats = ENEMY_STATS[closestEnemy.kind];
+      isHeadshot = hitPoint.y >= closestEnemy.position.y + stats.height * (2 / 3);
+      const boostMult =
+        now < (room.damageBoostUntilByPlayer.get(player.id) ?? 0)
+          ? BOOST_DAMAGE_MULTIPLIER
+          : 1;
+      const damage = Math.round(
+        PISTOL_STATS.damage *
+          boostMult *
+          (isHeadshot ? PISTOL_STATS.headshotMultiplier : 1)
+      );
+
+      const prevHp = closestEnemy.hp;
+      closestEnemy.hp = Math.max(0, closestEnemy.hp - damage);
+      player.stats.damageDealt += Math.min(prevHp, damage);
+
+      const killed = closestEnemy.hp <= 0;
+      if (killed) {
+        player.stats.kills += 1;
+        player.stats.credits +=
+          closestEnemy.kind === 'brute' ? CREDITS_PER_BRUTE : CREDITS_PER_RUNNER;
+        room.enemies.delete(closestEnemy.id);
+      }
+
+      this.evaluateObjectives(room, 0);
+
+      hit = {
+        enemyId: closestEnemy.id,
+        attackerId: player.id,
+        attackType: 'pistol',
+        hp: closestEnemy.hp,
+        killed,
+        position: { ...closestEnemy.position },
+        isHeadshot,
+        damage,
+      };
+    } else {
+      hitPoint = {
+        x: origin.x + dir.x * closestWallDist,
+        y: origin.y + dir.y * closestWallDist,
+        z: origin.z + dir.z * closestWallDist,
+      };
+    }
+
+    const shot: ShotFiredEvent = {
+      shooterId: player.id,
+      origin,
+      hitPoint,
+      hitEnemyId,
+      isHeadshot,
+    };
+
+    const worldTick: WorldTickEvent = {
+      enemies: this.serializeEnemies(room, now),
+      objectives: this.serializeObjectives(room),
+      crates: this.serializeCrates(room),
+      playerSync: this.serializePlayerSync(room, now),
+      difficultyScale: { ...room.difficultyScale },
+    };
+
+    return {
+      roomCode,
+      shot,
+      hit,
+      worldTick,
+    };
+  }
+
   disposeAll(): void {
     for (const room of Array.from(this.rooms.values())) {
       this.destroyRoom(room);
@@ -981,9 +1404,40 @@ export class RoomManager {
     room.respawnTimers.clear();
   }
 
+  private cancelPlayerReload(room: RoomInternal, playerId: string): void {
+    const timer = room.reloadTimers.get(playerId);
+    if (timer) {
+      clearTimeout(timer);
+      room.reloadTimers.delete(playerId);
+    }
+    room.reloadGenByPlayer.set(
+      playerId,
+      (room.reloadGenByPlayer.get(playerId) ?? 0) + 1
+    );
+    const player = room.players.get(playerId);
+    if (player) {
+      player.isReloading = false;
+    }
+  }
+
+  private clearAllReloadTimers(room: RoomInternal): void {
+    for (const [playerId, timer] of room.reloadTimers.entries()) {
+      clearTimeout(timer);
+      room.reloadGenByPlayer.set(
+        playerId,
+        (room.reloadGenByPlayer.get(playerId) ?? 0) + 1
+      );
+    }
+    room.reloadTimers.clear();
+    for (const player of room.players.values()) {
+      player.isReloading = false;
+    }
+  }
+
   private destroyRoom(room: RoomInternal): void {
     this.stopRoomTickLoop(room);
     this.clearAllRespawnTimers(room);
+    this.clearAllReloadTimers(room);
     room.enemies.clear();
     room.pickups.clear();
     room.crates.clear();
@@ -994,6 +1448,8 @@ export class RoomManager {
     room.staminaBoostUntilByPlayer.clear();
     room.lastLightAttackByPlayer.clear();
     room.lastKickAttackByPlayer.clear();
+    room.lastPistolShotByPlayer.clear();
+    room.reloadGenByPlayer.clear();
     this.rooms.delete(room.roomCode);
   }
 
@@ -1005,6 +1461,7 @@ export class RoomManager {
     room.phase = 'victory';
     room.roundGeneration += 1;
     this.clearAllRespawnTimers(room);
+    this.clearAllReloadTimers(room);
     this.stopRoomTickLoop(room);
 
     const elapsedMs = Math.max(0, now - room.runStartedAt);
@@ -1297,6 +1754,7 @@ export class RoomManager {
 
     room.roundGeneration += 1;
     this.clearAllRespawnTimers(room);
+    this.clearAllReloadTimers(room);
     room.portalUnlocked = false;
     room.lastSceneChangeAt = now;
 
@@ -1412,6 +1870,7 @@ export class RoomManager {
           nearest.isAlive = false;
           nearest.stats.deaths += 1;
           room.deathsInCurrentScene += 1;
+          this.cancelPlayerReload(room, nearest.id);
         }
 
         this.callbacks.onPlayerDamaged(room.roomCode, {
@@ -1516,6 +1975,11 @@ export class RoomManager {
       ),
       medkits: p.inventory.medkits,
       meleeUpgradeLevel: p.meleeUpgradeLevel,
+      equippedWeapon: p.equippedWeapon,
+      ownsPistol: p.ownsPistol,
+      pistolAmmoInMag: p.pistolAmmoInMag,
+      pistolReserveAmmo: p.pistolReserveAmmo,
+      isReloading: p.isReloading,
     }));
   }
 

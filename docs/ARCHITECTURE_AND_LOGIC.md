@@ -47,7 +47,7 @@ La regla arquitectónica principal del cliente es **aislar por completo el bucle
    - `SessionController` une `GameEngine`, `GameSocketClient` y `SoundManager`, traduce eventos de red en llamadas imperativas al motor 3D y actualiza únicamente los campos de HUD que cambiaron.
    - `userSettings.ts` centraliza la carga, validación defensiva y persistencia en `localStorage` de las preferencias del jugador.
 3. **Motor 3D (`client/src/game/GameEngine.ts`) y Físicas (`client/src/game/physics.ts`)**:
-   - Poseen el bucle `requestAnimationFrame`, `PointerLockControls`, renderizado de bloques/jugadores/enemigos/botiquines/objetivos/cajas de suministros doradas, niebla ajustada a mapas amplios, **balizas verticales de navegación** (haces de luz sobre objetivos y portales), interpolación de entidades remotas y físicas locales (movimiento, salto, *ledge mantle*, *auto-climb*, *slide*, *vault* y stamina local).
+   - Poseen el bucle `requestAnimationFrame`, `PointerLockControls`, renderizado de bloques/jugadores/enemigos/botiquines/objetivos/cajas de suministros doradas, viewmodel primitivo de pistola (retroceso y *muzzle flash*), trazadores 3D multijugador (`shot_fired`), niebla ajustada a mapas amplios, **balizas verticales de navegación** (haces de luz sobre objetivos y portales), interpolación de entidades remotas y físicas locales (movimiento, salto, *ledge mantle*, *auto-climb*, *slide*, *vault* y stamina local).
 4. **Red (`client/src/network/socketClient.ts`)**:
    - Encapsula la conexión `socket.io-client` tipada con `ServerToClientEvents` y `ClientToServerEvents`.
 5. **Fuente única de verdad (`shared/src/types.ts` y `shared/src/levels.ts`)**:
@@ -85,16 +85,17 @@ La regla arquitectónica principal del cliente es **aislar por completo el bucle
   - `cratesOpened`: número de cajas de suministros abiertas por el jugador.
 - Las estadísticas se reinician a cero al iniciar una nueva partida (`start_match` / `restart_run`), se sincronizan durante la partida (`PlayerTickSync`, `crate_opened`, `scene_bonus_awarded`) y se envían consolidadas en `run_completed` para renderizar la tabla de Victoria.
 
-### Protección contra condiciones de carrera (`roundGeneration`)
+### Protección contra condiciones de carrera (`roundGeneration` y seguridad de recarga)
 - Cada sala mantiene un contador incremental `roundGeneration`.
-- Se incrementa en cada **cambio de escenario**, **`team_wipe`**, **victoria (`completeRun`)** y **`restart_run`**, además de cancelar todos los timers en `respawnTimers`.
+- Se incrementa en cada **cambio de escenario**, **`team_wipe`**, **victoria (`completeRun`)** y **`restart_run`**, además de cancelar todos los timers en `respawnTimers` y `reloadTimers`.
 - Cuando se programa un respawn (`schedulePlayerRespawn`, tras `5000 ms`), se captura `expectedGeneration = room.roundGeneration`. Al dispararse el timeout, si `currentRoom.roundGeneration !== expectedGeneration` o la sala está en victoria, el respawn se descarta silenciosamente.
+- **Seguridad de recarga (`reloadTimers` + `reloadGenByPlayer` + `roundGeneration`)**: cada sala mantiene un mapa `reloadTimers` y un contador generacional por jugador `reloadGenByPlayer`. Al iniciar una recarga (`reload_weapon`, `1350 ms`), se capturan tanto `reloadGenByPlayer` del jugador como `roundGeneration` de la sala. Cambiar de arma (`switch_weapon`), morir, cambiar de escenario o sufrir un `team_wipe` incrementa el contador y limpia el timer pendiente, cancelando de inmediato la recarga y descartando cualquier callback obsoleto.
 
 ### Autoridad del servidor (`10 Hz`) vs actualizaciones del cliente (`20 Hz`)
 - **Servidor (`SERVER_TICK_MS = 100 ms`, `10 Hz`)**:
   - Ejecuta `tickRoom()` por sala activa: IA de enemigos (persiguen al jugador vivo más cercano), separación entre enemigos, colisión AABB contra bloques y **límites dinámicos por nivel (`level.bounds`)** que reemplazan al clamping fijo anterior, ataques enemigos, daño y muerte de jugadores, programación de respawns, detección de `team_wipe`, decaimiento de temporizadores de potenciadores (`damageBoostRemainingMs` y `staminaBoostRemainingMs`), apertura por proximidad de cajas de suministros y **evaluación autoritativa de microobjetivos** (`eliminate_enemies`, `collect_items`, `hold_zone`).
-  - Valida y aplica ataques de jugadores (`handlePlayerAttack`, combinando `BOOST_DAMAGE_MULTIPLIER` si el buff de daño está activo y la mejora acumulable `meleeUpgradeLevel` de la tienda), compras en tienda (`buy_shop_item`), consumo de botiquines portátiles (`use_medkit`), recolección de botiquines de suelo, apertura de cajas (`crate_opened`), cálculo de créditos y bonus de escenario (`scene_bonus_awarded`), desbloqueo de portales (`objectives.every(o => o.completed)`) y transiciones de escenario (`SCENE_CHANGE_COOLDOWN_MS = 1500 ms`).
-  - Emite el estado actualizado de enemigos, microobjetivos (`objectives`) y sincronización compacta de jugadores (`PlayerTickSync`: `credits`, `damageBoostRemainingMs`, `staminaBoostRemainingMs`, `meleeUpgradeLevel`, `inventory`) mediante `world_tick`.
+  - Valida y aplica ataques melee (`handlePlayerAttack`, combinando `BOOST_DAMAGE_MULTIPLIER` si el buff de daño está activo y la mejora acumulable `meleeUpgradeLevel` de la tienda), disparos hitscan de pistola (`player_shoot` mediante `rayIntersectAABB`), cambios de arma (`switch_weapon`), recargas (`reload_weapon`), compras en tienda (`buy_shop_item`), consumo de botiquines portátiles (`use_medkit`), recolección de botiquines de suelo, apertura de cajas (`crate_opened`), cálculo de créditos y bonus de escenario (`scene_bonus_awarded`), desbloqueo de portales (`objectives.every(o => o.completed)`) y transiciones de escenario (`SCENE_CHANGE_COOLDOWN_MS = 1500 ms`).
+  - Emite el estado actualizado de enemigos, microobjetivos (`objectives`) y sincronización compacta de jugadores (`PlayerTickSync`: `credits`, `damageBoostRemainingMs`, `staminaBoostRemainingMs`, `meleeUpgradeLevel`, `inventory`, `equippedWeapon`, `ownsPistol`, `pistolAmmoInMag`, `pistolReserveAmmo`, `isReloading`) mediante `world_tick`.
 - **Cliente (`NETWORK_SEND_INTERVAL_MS = 50 ms`, `20 Hz`)**:
   - Simula físicas locales del jugador (`stepPlayerPhysics` en `physics.ts`): caminar (`7.0`), correr (`10.0`), salto (`8.4`), gravedad (`22`), **High Ledge Grab** (*ledge mantle* aéreo), **auto-climb** en suelo, **slide** y **vault**.
   - **High Ledge Grab (`MANTLE_MAX_HEIGHT_DIFF = 1.15 m`, `MANTLE_REACH_MARGIN = 0.32 m`)**: mientras el jugador está en el aire (`!grounded`), el umbral de trepado de bordes alcanza hasta `1.15 m` por encima de los pies con un margen horizontal de alcance de `0.32 m`, lo que permite escalar suavemente bloques de `~2.2 m–2.5 m` tras un salto sin cortes bruscos.
@@ -109,12 +110,24 @@ La regla arquitectónica principal del cliente es **aislar por completo el bucle
 - En los 5 escenarios (`shared/src/levels.ts`), los `spawnPoints` se ubican sobre plataformas elevadas: **`3.2 m`** en `scene_1`, **`3.4 m`** en `scene_2`, **`3.6 m`** en `scene_3`, **`3.2 m`** en `scene_4` y **`3.4 m`** en `scene_5`.
 - Estas alturas quedan por encima del alcance vertical de ataque enemigo (`|dy| <= 1.9 m`), garantizando una zona segura donde el equipo puede orientarse al iniciar o reaparecer y saltar voluntariamente hacia la arena cuando esté listo.
 
-### Combate (`light` vs `kick`)
-- Dos ataques melee con **cooldowns independientes** validados en cliente y servidor (`lastLightAttackByPlayer` y `lastKickAttackByPlayer`):
-  - **Golpe rápido (`light` — Clic Izq / `F`)**: mayor daño (`35`), cooldown corto (`500 ms`), empuje moderado (`2.6`) y aturdimiento breve (`450 ms`).
-  - **Patada (`kick` — Clic Der / `E`)**: menor daño (`20`), cooldown largo (`2500 ms`), mayor alcance (`3.1`), gran empuje (`5.5`) y aturdimiento prolongado (`900 ms`).
-- **Validación de impacto en servidor**: comprueba distancia horizontal (`<= attackRange + stats.radius * 0.5`), diferencia vertical (`dy <= 2.4`) y cono frontal (`dot >= PLAYER_ATTACK_ARC_COS`, con `0.35`, ignorando el cono si `distXZ <= 0.9`).
-- El empuje se escala por `lightKnockbackScale` o `kickKnockbackScale` según el tipo de enemigo y se resuelve contra obstáculos AABB.
+### Combate Melee (`light` vs `kick`) y Arsenal Primitivo I: Pistola Hitscan (`WeaponId`, Hito 14)
+- **Armas (`WeaponId = 'melee' | 'pistol'`)**:
+  - Cada jugador inicia con `equippedWeapon = 'melee'` y `ownsPistol = false`. Tras adquirir la pistola en la Tienda (`60 ₡`), puede alternar entre `melee` y `pistol` mediante `switch_weapon`.
+- **Combate melee (`light` vs `kick`)**:
+  - Dos ataques melee con **cooldowns independientes** validados en cliente y servidor (`lastLightAttackByPlayer` y `lastKickAttackByPlayer`):
+    - **Golpe rápido (`light` — Clic Izq / `F`)**: mayor daño (`35`), cooldown corto (`500 ms`), empuje moderado (`2.6`) y aturdimiento breve (`450 ms`).
+    - **Patada (`kick` — Clic Der / `E`)**: menor daño (`20`), cooldown largo (`2500 ms`), mayor alcance (`3.1`), gran empuje (`5.5`) y aturdimiento prolongado (`900 ms`).
+  - **Validación de impacto melee en servidor**: comprueba distancia horizontal (`<= attackRange + stats.radius * 0.5`), diferencia vertical (`dy <= 2.4`) y cono frontal (`dot >= PLAYER_ATTACK_ARC_COS`, con `0.35`, ignorando el cono si `distXZ <= 0.9`).
+  - El empuje se escala por `lightKnockbackScale` o `kickKnockbackScale` según el tipo de enemigo y se resuelve contra obstáculos AABB.
+- **Pistola Hitscan autoritativa (`PISTOL_STATS` + `rayIntersectAABB`)**:
+  - **Estadísticas (`PISTOL_STATS`)**: `45` de daño base, `320 ms` de cooldown entre disparos, `28 m` de alcance máximo, cargador de `12` balas, reserva máxima de `48` balas, tiempo de recarga de `1350 ms` y multiplicador de *headshot* `1.5x`.
+  - **Intersección analítica rayo-AABB en servidor (`rayIntersectAABB`, método *slab*)**:
+    1. Al recibir `player_shoot`, el servidor valida que el jugador esté vivo, tenga `ownsPistol === true`, `equippedWeapon === 'pistol'`, no esté recargando (`!isReloading`), cumpla el cooldown (`320 ms`) y tenga munición en el cargador (`pistolAmmoInMag > 0`).
+    2. Proyecta el rayo analítico primero contra todos los bloques estáticos del escenario (`level.blocks`) para calcular `closestWallDist` (acotado al alcance máximo de `28 m`).
+    3. A continuación proyecta el mismo rayo contra los volúmenes AABB de los enemigos vivos únicamente hasta `closestWallDist`, garantizando que **los disparos nunca atraviesen paredes ni coberturas**.
+    4. Si impacta a un enemigo, comprueba si el punto de impacto cae en el **tercio superior** del volumen enemigo para aplicar el multiplicador de **headshot (`1.5x`)** (combinable con el potenciador temporal `damageBoostRemainingMs`).
+    5. Descuenta `1` bala de `pistolAmmoInMag`, emite `shot_fired` a la sala (para trazadores 3D multijugador y sonido `playPistolShot`) y `enemy_hit` en caso de impacto.
+  - **Recarga (`reload_weapon`, tecla `R`)**: transfiere munición desde `pistolReserveAmmo` hasta completar el cargador (`12`) tras `1350 ms`, protegida por `reloadTimers`, `reloadGenByPlayer` y `roundGeneration` para cancelarse limpiamente ante cambio de arma, muerte, cambio de escenario o `team_wipe`. En cliente se reproducen `playPistolShot`, `playPistolEmpty` (clic en vacío) y `playReload`.
 
 ### Tipos de enemigos (`runner` vs `brute`)
 - **`runner`**: enemigo ágil (`speed: 3.6`, `100 HP`, `20` de daño), recibe el `100%` del empuje tanto de `light` como de `kick`.
@@ -154,12 +167,14 @@ La regla arquitectónica principal del cliente es **aislar por completo el bucle
     - **`speedBonus` (`BONUS_SPEED_CREDITS = 40`)**: el escenario se completó dentro del tiempo objetivo de velocidad.
     - **`allCratesBonus` (`BONUS_ALL_CRATES_CREDITS = 35`)**: se abrieron todas las cajas de suministros del escenario.
 
-### Tienda de Sesión Autoritativa (`B`), Botiquín Portátil (`Q`) y Mejoras de Sesión (Hito 12)
+### Tienda de Sesión Autoritativa (`B`), Botiquín Portátil (`Q`) y Arsenal de Sesión (Hitos 12 y 14)
 - **Catálogo autoritativo (`SHOP_ITEMS` en `@tld/shared`)**:
   - **`medkit_pack` (`40 ₡`)**: añade `+1` botiquín portátil al inventario del jugador (`PlayerInventory.medkits`), hasta un máximo de `SHOP_MEDKIT_MAX = 2`.
   - **`damage_tonic` (`55 ₡`)**: activa el potenciador de daño durante `SHOP_DAMAGE_TONIC_DURATION_MS = 20000` (`20 s`), reflejado en `damageBoostRemainingMs`.
   - **`stamina_tonic` (`45 ₡`)**: activa un potenciador temporal de resistencia durante `SHOP_STAMINA_TONIC_DURATION_MS = 25000` (`25 s`), sincronizado mediante `staminaBoostRemainingMs`.
   - **`boots_upgrade` (`120 ₡`)**: incrementa `meleeUpgradeLevel` en `+1` (hasta `SHOP_MELEE_UPGRADE_MAX = 2`), otorgando `+10%` de daño melee por nivel (`SHOP_MELEE_UPGRADE_STEP = 0.1`, hasta `+20%` en nivel 2) durante toda la sesión.
+  - **`pistol` (`60 ₡`)**: desbloquea la Pistola hitscan en la sesión (`ownsPistol = true`) con cargador y munición inicial listos para equipar.
+  - **`ammo_pack` (`35 ₡`)**: recarga munición de reserva de pistola (`pistolReserveAmmo`) hasta el tope de `48` balas (requiere poseer la pistola y no estar al máximo de reserva).
 - **Compra autoritativa sin doble gasto (`buy_shop_item` → `shop_purchase_result`)**:
   - El jugador abre/cierra la tienda con la tecla **`B`** durante la partida.
   - Cada petición `buy_shop_item` se valida de forma atómica en el servidor (`RoomManager`): comprueba que la sala esté en `'playing'`, que el jugador esté vivo, que el ítem exista en `SHOP_ITEMS`, que no se exceda el límite (`SHOP_MEDKIT_MAX` o `SHOP_MELEE_UPGRADE_MAX`) y que el saldo de `credits` sea suficiente.
@@ -211,6 +226,8 @@ La regla arquitectónica principal del cliente es **aislar por completo el bucle
 
 - **`SceneId`**: `'scene_1' | 'scene_2' | 'scene_3' | 'scene_4' | 'scene_5'`
 - **`RoomPhase`**: `'lobby' | 'playing' | 'victory'`
+- **`WeaponId`**: `'melee' | 'pistol'`
+- **`PISTOL_STATS`**: constantes autoritativas de la Pistola hitscan (`damage: 45`, `cooldownMs: 320`, `range: 28`, `magSize: 12`, `maxReserve: 48`, `reloadMs: 1350`, `headshotMultiplier: 1.5`).
 - **`ObjectiveType`**: `'eliminate_enemies' | 'collect_items' | 'hold_zone'`
 - **`ObjectiveDefinition`**: definición declarativa en `LEVELS` por escenario (`id`, `type`, `label`, `target`, y configuración específica: lista de ítems con posición para `collect_items` o centro/radio/duración para `hold_zone`).
 - **`ObjectiveState`**: estado autoritativo sincronizado por red (`id`, `type`, `label`, `current`, `target`, `completed`, estado de ítems `collected` para `collect_items` y geometría/estado activo para `hold_zone`).
@@ -218,12 +235,12 @@ La regla arquitectónica principal del cliente es **aislar por completo el bucle
 - **`SupplyCrateState`**: estado autoritativo de cada caja de suministros del escenario (`id`, `position`, `rewardKind`, `opened`, `openedBy`).
 - **`LevelBonusSummary`**: resumen autoritativo de bonus otorgados al cerrar un escenario (`noDeathBonus`, `speedBonus`, `allCratesBonus`, total de créditos otorgados).
 - **`PlayerInventory`**: inventario portable de sesión por jugador (`{ medkits: number }`, acotado por `SHOP_MEDKIT_MAX = 2`).
-- **`SHOP_ITEMS`**: catálogo compartido con los ítems adquiribles en la Tienda de Sesión (`medkit_pack`, `damage_tonic`, `stamina_tonic`, `boots_upgrade`), su coste en `credits` y metadatos de efecto.
-- **`PlayerTickSync`**: proyección ligera sincronizada en `world_tick` con el estado económico, inventario y potenciadores por jugador (incluyendo `credits`, `cratesOpened`, `damageBoostRemainingMs`, `staminaBoostRemainingMs`, `meleeUpgradeLevel` y `inventory`/`medkits`).
+- **`SHOP_ITEMS`**: catálogo compartido con los ítems adquiribles en la Tienda de Sesión (`medkit_pack`, `damage_tonic`, `stamina_tonic`, `boots_upgrade`, `pistol`, `ammo_pack`), su coste en `credits` y metadatos de efecto.
+- **`PlayerTickSync`**: proyección ligera sincronizada en `world_tick` con el estado económico, inventario, potenciadores y armas por jugador (incluyendo `credits`, `cratesOpened`, `damageBoostRemainingMs`, `staminaBoostRemainingMs`, `meleeUpgradeLevel`, `inventory`/`medkits`, `equippedWeapon`, `ownsPistol`, `pistolAmmoInMag`, `pistolReserveAmmo` e `isReloading`).
 - **`PlayerMatchStats`**: `{ kills: number; damageDealt: number; deaths: number; healsUsed: number; credits: number; cratesOpened: number }`
 - **`PlayerState`**:
   - Identidad y apariencia: `id`, `name`, `color`
-  - Transform y combate: `position: Vec3`, `yaw`, `pitch`, `hp`, `isAlive`, `damageBoostRemainingMs: number`, `staminaBoostRemainingMs: number`, `meleeUpgradeLevel: number`, `inventory: PlayerInventory`
+  - Transform, combate y armas: `position: Vec3`, `yaw`, `pitch`, `hp`, `isAlive`, `damageBoostRemainingMs: number`, `staminaBoostRemainingMs: number`, `meleeUpgradeLevel: number`, `inventory: PlayerInventory`, `equippedWeapon: WeaponId`, `ownsPistol: boolean`, `pistolAmmoInMag: number`, `pistolReserveAmmo: number`, `isReloading: boolean`
   - Lobby y estadísticas: `isReady: boolean`, `stats: PlayerMatchStats` (el rol de Host se identifica vía `hostId` en `RoomState`)
 - **`DifficultyScale`**: perfil de dificultad dinámica calculado por `getCoopDifficultyScaling(playerCount)` (`playerCount`, `hpMultiplier`, `damageMultiplier`, `extraRunners`, etiqueta de dificultad) y sincronizado con Lobby/HUD.
 - **`RoomState`**:
@@ -242,7 +259,10 @@ La regla arquitectónica principal del cliente es **aislar por completo el bucle
 | `return_to_lobby` | *(sin payload)* | Regresa la sala a fase `'lobby'`, pausa el tick loop, incrementa `roundGeneration`, limpia estado de partida y emite `room_state_updated`. |
 | `player_move` | `{ position: Vec3, yaw: number, pitch: number }` | Actualiza transform del jugador vivo (solo en `'playing'`), comprueba pickups y trigger de portal. Emite `player_moved` al resto o `scene_changed` / `run_completed` a la sala. |
 | `player_attack` | `{ yaw: number, timestamp: number, attackType: 'light' \| 'kick' }` | Valida cooldown y arco frontal; acumula `damageDealt` y `kills` en `PlayerMatchStats`; emite `enemy_hit` por cada impacto, `world_tick` actualizado y `portal_unlocked` si no quedan enemigos. |
-| `buy_shop_item` | `{ itemId: ShopItemId }` | Valida saldo (`credits`), estado vivo y topes (`SHOP_MEDKIT_MAX`, `SHOP_MELEE_UPGRADE_MAX`) de forma atómica sin doble gasto; aplica la compra y responde mediante `shop_purchase_result`. |
+| `switch_weapon` | `{ weapon: WeaponId }` | Alterna el arma equipada del jugador (`'melee'` o `'pistol'` si `ownsPistol === true`). Cancela cualquier recarga en curso incrementando `reloadGenByPlayer` y limpiando `reloadTimers`. |
+| `player_shoot` | `{ origin: Vec3, direction: Vec3, timestamp: number }` | Valida estado vivo, `ownsPistol`, `equippedWeapon === 'pistol'`, `!isReloading`, cooldown (`320 ms`) y munición (`pistolAmmoInMag > 0`); ejecuta `rayIntersectAABB` contra `level.blocks` y enemigos vivos (con headshot `1.5x` en el tercio superior), descuenta munición y emite `shot_fired` y `enemy_hit` (si impacta). |
+| `reload_weapon` | *(sin payload)* | Inicia una recarga autoritativa de pistola (`1350 ms`) si el cargador no está lleno y hay reserva (`pistolReserveAmmo > 0`), protegida por `reloadTimers`, `reloadGenByPlayer` y `roundGeneration`. |
+| `buy_shop_item` | `{ itemId: ShopItemId }` | Valida saldo (`credits`), estado vivo y topes (`SHOP_MEDKIT_MAX`, `SHOP_MELEE_UPGRADE_MAX`, posesión/reserva de pistola) de forma atómica sin doble gasto; aplica la compra y responde mediante `shop_purchase_result`. |
 | `use_medkit` | *(sin payload)* | Consume `1` botiquín de `PlayerInventory.medkits` si el jugador está vivo y con `hp < MAX_PLAYER_HP`; cura `+45 HP` (`SHOP_MEDKIT_HEAL`), incrementa `healsUsed` y sincroniza el estado. |
 | `restart_run` | *(sin payload)* | Reinicia la partida completa a `scene_1` en fase `'playing'`, reinicia estadísticas y emite `scene_changed` / `match_started` a toda la sala. |
 
@@ -256,10 +276,11 @@ La regla arquitectónica principal del cliente es **aislar por completo el bucle
 | `player_left` | `playerId: string` | Un compañero abandonó (`leave_room`) o se desconectó de la sala. |
 | `player_moved` | `PlayerMovedEvent` | Posición y rotación actualizada de un jugador remoto. |
 | `scene_changed` | `SceneChangeEvent` | Transición sincronizada de escenario (o reinicio a `scene_1`) con jugadores, enemigos, pickups, `objectives` y estado del portal. |
-| `world_tick` | `{ enemies: EnemyState[], objectives: ObjectiveState[], players?: PlayerTickSync[] }` | Estado autoritativo de enemigos, microobjetivos (`objectives`) y sincronización compacta de jugadores (`PlayerTickSync`: `credits`, `damageBoostRemainingMs`) enviado a `10 Hz` (solo durante `'playing'`) y tras impactos/cambios. |
+| `world_tick` | `{ enemies: EnemyState[], objectives: ObjectiveState[], players?: PlayerTickSync[] }` | Estado autoritativo de enemigos, microobjetivos (`objectives`) y sincronización compacta de jugadores (`PlayerTickSync`: `credits`, `damageBoostRemainingMs`, `staminaBoostRemainingMs`, `meleeUpgradeLevel`, `inventory`, `equippedWeapon`, `ownsPistol`, `pistolAmmoInMag`, `pistolReserveAmmo`, `isReloading`) enviado a `10 Hz` (solo durante `'playing'`) y tras impactos/cambios. |
 | `player_damaged` | `PlayerDamagedEvent` | Daño recibido por un jugador (`hp`, `isAlive`, `damage`, `attackerId`); incrementa `deaths` si cae a `0 HP`. |
 | `player_respawned` | `PlayerRespawnedEvent` | Reaparición individual de un jugador tras `PLAYER_RESPAWN_MS`. |
-| `enemy_hit` | `EnemyHitEvent` | Confirmación autoritativa de golpe sobre un enemigo (`attackType`, `hp`, `killed`, `position`). |
+| `enemy_hit` | `EnemyHitEvent` | Confirmación autoritativa de golpe o disparo sobre un enemigo (`attackType`, `hp`, `killed`, `position`, bonificación de headshot si aplica). |
+| `shot_fired` | `ShotFiredEvent` | Difunde un disparo autoritativo de pistola (`shooterId`, punto de origen y punto de impacto/fin del rayo, `hitEnemy`, `headshot`) para renderizar trazadores 3D multijugador y audio en clientes. |
 | `objective_completed` | `ObjectiveCompletedEvent` | Confirmación autoritativa de que un microobjetivo individual fue completado (dispara feedback en HUD y `playObjectiveComplete`). |
 | `crate_opened` | `CrateOpenedEvent` | Confirmación autoritativa de apertura por proximidad de una caja de suministros (`crateId`, `openedBy`, `rewardKind`, créditos/curación/buff aplicados; dispara `playCrateOpen` y feedback en HUD). |
 | `scene_bonus_awarded` | `SceneBonusAwardedEvent` | Resumen autoritativo `LevelBonusSummary` (`noDeathBonus`, `speedBonus`, `allCratesBonus`) otorgado al completar un escenario (dispara `playBonus` y notificación en HUD). |
@@ -321,7 +342,7 @@ La regla arquitectónica principal del cliente es **aislar por completo el bucle
 | `BOOST_DURATION_MS` | `12000` | Duración del potenciador temporal de daño `bonus_boost` (`12 s`) |
 | `BOOST_DAMAGE_MULTIPLIER` | `1.25` | Multiplicador de daño (`+25%`) aplicado en servidor durante `bonus_boost` |
 
-### Tienda de Sesión e Inventario Portátil (Hito 12)
+### Tienda de Sesión, Inventario Portátil y Arsenal Primitivo I (Hitos 12 y 14)
 
 | Constante / Ítem | Valor | Notas |
 | :--- | :--- | :--- |
@@ -335,6 +356,20 @@ La regla arquitectónica principal del cliente es **aislar por completo el bucle
 | `SHOP_ITEMS.damage_tonic` | `55 ₡` | Activa buff de daño durante `20 s` |
 | `SHOP_ITEMS.stamina_tonic` | `45 ₡` | Activa buff de resistencia durante `25 s` |
 | `SHOP_ITEMS.boots_upgrade` | `120 ₡` | Sube `meleeUpgradeLevel` (`+10%` daño melee por nivel, máx. `2`) |
+| `SHOP_ITEMS.pistol` | `60 ₡` | Desbloquea la Pistola hitscan (`ownsPistol = true`) para la sesión |
+| `SHOP_ITEMS.ammo_pack` | `35 ₡` | Repone munición de reserva de pistola (`pistolReserveAmmo`, hasta `48`) |
+
+### Estadísticas de Pistola Hitscan (`PISTOL_STATS`, Hito 14)
+
+| Parámetro | Valor | Notas |
+| :--- | :---: | :--- |
+| Daño base | `45` | Multiplicable por `headshot` (`1.5x`) y `bonus_boost` (`1.25x`) |
+| Cooldown | `320 ms` | Intervalo mínimo autoritativo entre disparos |
+| Alcance máximo | `28 m` | Acotado por `closestWallDist` en `rayIntersectAABB` contra `level.blocks` |
+| Tamaño de cargador | `12` | Balas por cargador (`pistolAmmoInMag`) |
+| Reserva máxima | `48` | Tope de munición en reserva (`pistolReserveAmmo`) |
+| Tiempo de recarga | `1350 ms` | Recarga con `R`, cancelable por cambio de arma, muerte, cambio de escena o wipe |
+| Multiplicador *headshot* | `1.5x` | Aplicado cuando el rayo impacta el tercio superior del AABB del enemigo |
 
 ### Stamina y Parkour Avanzado (Local en Cliente)
 

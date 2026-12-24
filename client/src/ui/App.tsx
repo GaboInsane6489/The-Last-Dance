@@ -153,7 +153,7 @@ export function App() {
             <div>
               <div className="flex items-center justify-between">
                 <h1 className="text-xl font-bold tracking-tight text-white">
-                  The Last Dance — Hito 12
+                  The Last Dance — Hito 14
                 </h1>
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
@@ -654,9 +654,61 @@ export function App() {
             </div>
           </div>
 
-          {/* Leyenda compacta de controles (inferior derecha, toggle con H) */}
+          {/* Widget de Arma & Munición + Leyenda compacta de controles (inferior derecha) */}
           {hud.phase === 'playing' && (
-            <div className="pointer-events-none fixed bottom-5 right-5 z-10 max-w-xs">
+            <div className="pointer-events-none fixed bottom-5 right-5 z-10 flex flex-col items-end gap-2 max-w-xs">
+              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/80 px-3.5 py-2.5 backdrop-blur-sm space-y-1.5 min-w-[210px]">
+                <div className="flex items-center justify-end gap-1.5 text-xs">
+                  <span
+                    className={`rounded-md px-2 py-0.5 font-mono font-semibold ${
+                      hud.equippedWeapon === 'melee'
+                        ? 'border border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                        : 'border border-zinc-800 bg-zinc-900/80 text-zinc-400'
+                    }`}
+                  >
+                    [1] Melee
+                  </span>
+                  {hud.ownsPistol && (
+                    <span
+                      className={`rounded-md px-2 py-0.5 font-mono font-semibold ${
+                        hud.equippedWeapon === 'pistol'
+                          ? 'border border-amber-400/60 bg-amber-500/20 text-amber-200'
+                          : 'border border-zinc-800 bg-zinc-900/80 text-zinc-400'
+                      }`}
+                    >
+                      [2] Pistola
+                    </span>
+                  )}
+                </div>
+
+                {hud.ownsPistol && (
+                  <div className="flex items-center justify-between text-xs border-t border-zinc-800/80 pt-1.5">
+                    <span className="text-[11px] uppercase tracking-wider text-zinc-400">
+                      Munición
+                    </span>
+                    {hud.isReloading ? (
+                      <span className="font-mono font-semibold text-amber-300 animate-pulse">
+                        Recargando...
+                      </span>
+                    ) : (
+                      <span
+                        className={`font-mono text-sm font-bold ${
+                          hud.pistolAmmoInMag === 0
+                            ? 'text-rose-400'
+                            : 'text-white'
+                        }`}
+                      >
+                        {hud.pistolAmmoInMag}{' '}
+                        <span className="text-zinc-500">/</span>{' '}
+                        <span className="text-zinc-300">
+                          {hud.pistolReserveAmmo}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {hud.showControlsHelp ? (
                 <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/75 px-3.5 py-2.5 text-[11px] leading-relaxed text-zinc-300 backdrop-blur-sm space-y-1">
                   <p>
@@ -669,8 +721,12 @@ export function App() {
                     <span className="font-mono font-semibold text-white">Shift + Espacio</span> Vault
                   </p>
                   <p>
-                    <span className="font-mono font-semibold text-white">Clic Izq / F</span> Golpe rápido ·{' '}
+                    <span className="font-mono font-semibold text-white">Clic Izq / F</span> Golpe / Disparo ·{' '}
                     <span className="font-mono font-semibold text-white">Clic Der / E</span> Patada
+                  </p>
+                  <p>
+                    <span className="font-mono font-semibold text-white">1/2</span> Cambiar arma ·{' '}
+                    <span className="font-mono font-semibold text-white">R</span> Recargar
                   </p>
                   <p>
                     <span className="font-mono font-semibold text-white">Q</span> Botiquín ·{' '}
@@ -918,6 +974,8 @@ export function App() {
           credits={hud.credits}
           medkits={hud.medkits}
           meleeUpgradeLevel={hud.meleeUpgradeLevel}
+          ownsPistol={hud.ownsPistol}
+          pistolReserveAmmo={hud.pistolReserveAmmo}
           damageBoostRemainingMs={hud.damageBoostRemainingMs}
           staminaBoostRemainingMs={hud.staminaBoostRemainingMs}
           onBuy={(itemId) => controllerRef.current?.buyShopItem(itemId)}

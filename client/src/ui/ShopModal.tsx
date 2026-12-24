@@ -1,4 +1,5 @@
 import {
+  PISTOL_STATS,
   SHOP_ITEMS,
   SHOP_MEDKIT_MAX,
   SHOP_MELEE_UPGRADE_MAX,
@@ -9,6 +10,8 @@ interface ShopModalProps {
   credits: number;
   medkits: number;
   meleeUpgradeLevel: number;
+  ownsPistol: boolean;
+  pistolReserveAmmo: number;
   damageBoostRemainingMs: number;
   staminaBoostRemainingMs: number;
   onBuy: (itemId: ShopItemId) => void;
@@ -21,6 +24,8 @@ export function ShopModal({
   credits,
   medkits,
   meleeUpgradeLevel,
+  ownsPistol,
+  pistolReserveAmmo,
   damageBoostRemainingMs,
   staminaBoostRemainingMs,
   onBuy,
@@ -57,9 +62,16 @@ export function ShopModal({
             const isUpgradeMax =
               item.id === 'boots_upgrade' &&
               meleeUpgradeLevel >= SHOP_MELEE_UPGRADE_MAX;
-            const isMaxed = isMedkitMax || isUpgradeMax;
+            const isPistolOwned = item.id === 'pistol' && ownsPistol;
+            const isAmmoLocked = item.id === 'ammo_pack' && !ownsPistol;
+            const isAmmoMax =
+              item.id === 'ammo_pack' &&
+              ownsPistol &&
+              pistolReserveAmmo >= PISTOL_STATS.reserveMax;
+            const isMaxed = isMedkitMax || isUpgradeMax || isAmmoMax;
             const canAfford = credits >= item.cost;
-            const disabled = isMaxed || !canAfford;
+            const disabled =
+              isMaxed || isPistolOwned || isAmmoLocked || !canAfford;
 
             let statusBadge: string | null = null;
             if (item.id === 'medkit_pack') {
@@ -70,7 +82,21 @@ export function ShopModal({
               statusBadge = `Activo: ${Math.ceil(damageBoostRemainingMs / 1000)}s`;
             } else if (item.id === 'stamina_tonic' && staminaBoostRemainingMs > 0) {
               statusBadge = `Activo: ${Math.ceil(staminaBoostRemainingMs / 1000)}s`;
+            } else if (item.id === 'pistol') {
+              statusBadge = ownsPistol ? 'Desbloqueada [2]' : 'Compra única';
+            } else if (item.id === 'ammo_pack') {
+              statusBadge = ownsPistol
+                ? `Reserva: ${pistolReserveAmmo}/${PISTOL_STATS.reserveMax}`
+                : 'Requiere Pistola';
             }
+
+            const buttonLabel = isPistolOwned
+              ? 'POSEÍDA'
+              : isAmmoLocked
+                ? 'BLOQ.'
+                : isMaxed
+                  ? 'MÁX'
+                  : `${item.cost} ₡`;
 
             return (
               <div
@@ -101,7 +127,7 @@ export function ShopModal({
                       : 'bg-amber-400 text-zinc-950 hover:bg-amber-300 cursor-pointer'
                   }`}
                 >
-                  {isMaxed ? 'MÁX' : `${item.cost} ₡`}
+                  {buttonLabel}
                 </button>
               </div>
             );

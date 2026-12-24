@@ -209,6 +209,31 @@ io.on('connection', (socket) => {
     io.to(result.roomCode).emit('room_state_updated', result.roomState);
   });
 
+  socket.on('switch_weapon', (payload) => {
+    const result = roomManager.switchWeapon(socket.id, payload?.weapon);
+    if (!result) return;
+
+    io.to(result.roomCode).emit('room_state_updated', result.roomState);
+  });
+
+  socket.on('reload_weapon', () => {
+    const result = roomManager.reloadWeapon(socket.id);
+    if (!result) return;
+
+    io.to(result.roomCode).emit('room_state_updated', result.roomState);
+  });
+
+  socket.on('player_shoot', (payload) => {
+    const result = roomManager.handlePlayerShoot(socket.id, payload);
+    if (!result) return;
+
+    io.to(result.roomCode).emit('shot_fired', result.shot);
+    if (result.hit) {
+      io.to(result.roomCode).emit('enemy_hit', result.hit);
+    }
+    io.to(result.roomCode).emit('world_tick', result.worldTick);
+  });
+
   socket.on('disconnect', () => {
     const left = roomManager.leaveRoom(socket.id);
     if (left) {

@@ -267,7 +267,31 @@ Bitácora concisa de cada corte vertical completado, lo validado en pruebas y lo
 
 ---
 
-## Plantilla para Futuros Hitos (Hito 14+)
+## Hito 14 — Arsenal Primitivo I: Pistola Hitscan, Recarga `R` e Integración en Tienda
+- **Objetivo**: Introducir el primer arma de fuego a distancia (*Pistola* hitscan autoritativa en servidor) con recarga segura, integración en la Tienda de Sesión, feedback audiovisual y trazadores multijugador sincronizados.
+- **Qué se construyó**:
+  - **Contratos y balance de arma (`shared/src/types.ts`)**:
+    - Nuevo tipo `WeaponId = 'melee' | 'pistol'` y constante `PISTOL_STATS` (`45` de daño base, `320 ms` de cooldown, `28 m` de alcance máximo, cargador de `12` balas, reserva máxima de `48`, recarga de `1350 ms` y multiplicador de *headshot* `x1.5`).
+    - Extensión de `PlayerState` y `PlayerTickSync` con `equippedWeapon`, `ownsPistol`, `pistolAmmoInMag`, `pistolReserveAmmo` e `isReloading`.
+    - Ampliación de `SHOP_ITEMS` con **`pistol` (`60 ₡`)** y **`ammo_pack` (`35 ₡`)**.
+    - Nuevos eventos de red: `switch_weapon`, `player_shoot` y `reload_weapon` en `ClientToServerEvents`, y `shot_fired` en `ServerToClientEvents`.
+  - **Raycast analítico AABB y recarga segura en servidor (`server/src/roomManager.ts`)**:
+    - Intersección analítica rayo-AABB por método *slab* (`rayIntersectAABB`): primero proyecta el rayo contra `level.blocks` para hallar `closestWallDist` y luego evalúa enemigos vivos solo hasta `closestWallDist`, impidiendo disparar a través de paredes y aplicando bonificación de *headshot* `1.5x` en el tercio superior del volumen del enemigo.
+    - Gestión de recarga protegida contra condiciones de carrera mediante `reloadTimers`, `reloadGenByPlayer` y `roundGeneration`, cancelando automáticamente cualquier recarga en curso al cambiar de arma, morir, cambiar de escenario o producirse un `team_wipe`.
+  - **Viewmodel, trazadores, audio y HUD (`client/`)**:
+    - Viewmodel primitivo en primera persona para la pistola en `GameEngine` con animación de retroceso (*recoil*), *muzzle flash* y trazadores 3D multijugador renderizados al recibir `shot_fired`.
+    - Nuevos efectos procedurales en `SoundManager`: `playPistolShot`, `playPistolEmpty` y `playReload`.
+    - HUD de arma equipada y munición (`cargador / reserva` + estado de recarga `R`), junto con la compra de `pistol` (`60 ₡`) y `ammo_pack` (`35 ₡`) en la Tienda (`B`).
+- **Qué se validó**:
+  - Compuertas `npm.cmd run typecheck` y `npm.cmd run build` en los 3 paquetes (`shared`, `server`, `client`).
+  - Compra de pistola y munición en tienda (`B`), cambio entre `melee` y `pistol`, disparo hitscan bloqueado correctamente por `level.blocks`, cálculo de *headshot* `1.5x`, cancelación segura de recarga (`R`) ante cambio de arma/muerte/cambio de escena/wipe, viewmodel con retroceso y *muzzle flash*, trazadores `shot_fired` y audio `playPistolShot`/`playPistolEmpty`/`playReload`.
+- **Ajustes clave**:
+  - Evaluar `rayIntersectAABB` contra `level.blocks` antes de los enemigos garantiza cobertura sólida 100% autoritativa sin requerir motor de físicas 3D en Node.js.
+  - Combinar `reloadGenByPlayer` con `roundGeneration` evita recargas fantasma tras cambios rápidos de arma, muertes o transiciones de nivel.
+
+---
+
+## Plantilla para Futuros Hitos (Hito 15+)
 
 ```markdown
 ## Hito N — <Título corto del corte vertical>

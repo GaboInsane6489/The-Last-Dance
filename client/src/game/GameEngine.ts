@@ -5,6 +5,7 @@ import {
   LEVELS,
   MAX_STAMINA,
   NETWORK_SEND_INTERVAL_MS,
+  PISTOL_STATS,
   PLAYER_ATTACK_COOLDOWN_MS,
   PLAYER_EYE_HEIGHT,
   PLAYER_HEIGHT,
@@ -21,11 +22,13 @@ import {
   type PickupState,
   type PlayerAttackPayload,
   type PlayerMovedEvent,
+  type PlayerShootPayload,
   type PlayerState,
   type PlayerTransformPayload,
   type SceneId,
   type SupplyCrateState,
   type Vec3,
+  type WeaponId,
 } from '@tld/shared';
 import {
   consumeBodyStamina,
@@ -92,9 +95,17 @@ interface FloatingText {
   startY: number;
 }
 
+interface ShotTracer {
+  line: THREE.Line;
+  createdAt: number;
+  durationMs: number;
+}
+
 export interface GameEngineCallbacks {
   onLocalTransform: (payload: PlayerTransformPayload) => void;
   onLocalAttack: (payload: PlayerAttackPayload) => void;
+  onLocalShoot: (payload: PlayerShootPayload) => void;
+  onEmptyTrigger: () => void;
   onJumpOrMantle: (isMantle: boolean) => void;
   onSlide: () => void;
   onVault: () => void;
@@ -653,6 +664,17 @@ export class GameEngine {
   private objectiveItems = new Map<string, ObjectiveItemVisual>();
   private objectiveZones = new Map<string, ObjectiveZoneVisual>();
   private floatingTexts: FloatingText[] = [];
+  private shotTracers: ShotTracer[] = [];
+
+  private pistolGroup = new THREE.Group();
+  private muzzleFlashMesh: THREE.Mesh;
+  private equippedWeapon: WeaponId = 'melee';
+  private isReloading = false;
+  private pistolRecoil = 0;
+  private muzzleFlashTimer = 0;
+  private pistolReloadTilt = 0;
+  private lastPistolShotTime = 0;
+  private shootDirHelper = new THREE.Vector3();
 
   private rafId: number | null = null;
   private lastFrameTime = performance.now();
@@ -705,6 +727,9 @@ export class GameEngine {
     });
 
     this.setupLighting();
+    this.muzzleFlashMesh = this.buildPistolViewmodel();
+    this.camera.add(this.pistolGroup);
+    this.scene.add(this.camera);
     this.scene.add(this.levelGroup);
     this.scene.add(this.playersGroup);
     this.scene.add(this.enemiesGroup);
@@ -746,6 +771,92 @@ export class GameEngine {
     sun.shadow.camera.bottom = -d;
     this.sunLight = sun;
     this.scene.add(sun);
+  }
+
+  private buildPistolViewmodel(): THREE.Mesh {
+    this.pistolGroup.position.set(0.26, -0.22, -0.45);
+    this.pistolGroup.visible = false;
+
+    const gripMat = new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      roughness: 0.75,
+      metalness: 0.15,
+    });
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.13, 0.068), gripMat);
+    grip.position.set(0, -0.062, 0.045);
+    grip.rotation.x = 0.22;
+    this.pistolGroup.add(grip);
+
+    const slideMat = new THREE.MeshStandardMaterial({
+      color: '#475569',
+      roughness: 0.35,
+      metalness: 0.7,
+    });
+    const slide = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.064, 0.28), slideMat);
+    slide.position.set(0, 0.015, -0.045);
+    this.pistolGroup.add(slide);
+
+    const sightMat = new THREE.MeshStandardMaterial({
+      color: '#38bdf8',
+      emissive: '#38bdf8',
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+    });
+    const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.018, 0.018), sightMat);
+    frontSight.position.set(0, 0.054, -0.17);
+    this.pistolGroup.add(frontSight);
+
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: '#fde047',
+      transparent: true,
+      opacity: 0.92,
+    });
+    const muzzleFlash = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.095, 0.095), flashMat);
+    muzzleFlash.position.set(0, 0.015, -0.225);
+    muzzleFlash.visible = false;
+    this.pistolGroup.add(muzzleFlash);
+
+    return muzzleFlash;
+  }
+
+  setWeaponVisualState(equippedWeapon: WeaponId, isReloading: boolean): void {
+    this.equippedWeapon = equippedWeapon;
+    this.isReloading = isReloading;
+  }
+
+  triggerPistolRecoil(): void {
+    this.pistolRecoil = 1;
+    this.muzzleFlashTimer = 0.055;
+    this.muzzleFlashMesh.visible = true;
+    this.muzzleFlashMesh.rotation.z = Math.random() * Math.PI;
+  }
+
+  spawnShotTracer(origin: Vec3, hitPoint: Vec3, isHeadshot: boolean): void {
+    const start = new THREE.Vector3(origin.x, origin.y - 0.08, origin.z);
+    const end = new THREE.Vector3(hitPoint.x, hitPoint.y, hitPoint.z);
+    const geo = new THREE.BufferGeometry().setFromPoints([start, end]);
+    const mat = new THREE.LineBasicMaterial({
+      color: isHeadshot ? '#f43f5e' : '#fde047',
+      transparent: true,
+      opacity: 0.92,
+    });
+    const line = new THREE.Line(geo, mat);
+    this.effectsGroup.add(line);
+    this.shotTracers.push({
+      line,
+      createdAt: performance.now(),
+      durationMs: 110,
+    });
+  }
+
+  private clearShotTracers(): void {
+    for (const tracer of this.shotTracers) {
+      this.effectsGroup.remove(tracer.line);
+      tracer.line.geometry.dispose();
+      const mat = tracer.line.material as THREE.LineBasicMaterial;
+      mat.dispose();
+    }
+    this.shotTracers = [];
   }
 
   applySettings(settings: UserSettings): void {
@@ -841,6 +952,7 @@ export class GameEngine {
     this.currentLevel = LEVELS[sceneId];
     this.portalUnlocked = portalUnlocked;
     this.clearFloatingTexts();
+    this.clearShotTracers();
     this.clearObjectives();
 
     while (this.levelGroup.children.length > 0) {
@@ -1092,7 +1204,10 @@ export class GameEngine {
     }
 
     if (damageText && spawnPos) {
-      const isKill = damageText.toUpperCase().includes('KILL');
+      const isKill =
+        damageText.toUpperCase().includes('KILL') ||
+        damageText.toUpperCase().includes('HEADSHOT') ||
+        damageText.endsWith('!');
       const sprite = createFloatingDamageSprite(damageText, isKill);
       const jitterX = (Math.random() - 0.5) * 0.35;
       const jitterZ = (Math.random() - 0.5) * 0.35;
@@ -1296,10 +1411,36 @@ export class GameEngine {
     this.keys.delete(event.code);
   };
 
+  private triggerShoot(): void {
+    if (!this.active || !this.localAlive || !this.controls.isLocked) return;
+
+    const now = performance.now();
+    if (now - this.lastPistolShotTime < PISTOL_STATS.fireCooldownMs) return;
+    this.lastPistolShotTime = now;
+
+    this.camera.getWorldDirection(this.shootDirHelper);
+    this.callbacks.onLocalShoot({
+      origin: {
+        x: this.localBody.position.x,
+        y: this.localBody.position.y + this.currentEyeHeight,
+        z: this.localBody.position.z,
+      },
+      direction: {
+        x: this.shootDirHelper.x,
+        y: this.shootDirHelper.y,
+        z: this.shootDirHelper.z,
+      },
+    });
+  }
+
   private handleMouseDown = (event: MouseEvent): void => {
     if (!this.controls.isLocked) return;
     if (event.button === 0) {
-      this.triggerAttack('light');
+      if (this.equippedWeapon === 'pistol') {
+        this.triggerShoot();
+      } else {
+        this.triggerAttack('light');
+      }
     } else if (event.button === 2) {
       this.triggerAttack('kick');
     }
@@ -1518,6 +1659,53 @@ export class GameEngine {
       }
     }
 
+    for (let i = this.shotTracers.length - 1; i >= 0; i--) {
+      const tracer = this.shotTracers[i];
+      const progress = (now - tracer.createdAt) / tracer.durationMs;
+      if (progress >= 1) {
+        this.effectsGroup.remove(tracer.line);
+        tracer.line.geometry.dispose();
+        const mat = tracer.line.material as THREE.LineBasicMaterial;
+        mat.dispose();
+        this.shotTracers.splice(i, 1);
+      } else {
+        const mat = tracer.line.material as THREE.LineBasicMaterial;
+        mat.opacity = Math.max(0, 0.92 * (1 - progress));
+      }
+    }
+
+    // Animar viewmodel de pistola
+    this.pistolGroup.visible =
+      this.active && this.localAlive && this.equippedWeapon === 'pistol';
+    if (this.pistolGroup.visible) {
+      this.pistolRecoil *= Math.exp(-16 * dt);
+      if (this.pistolRecoil < 0.005) this.pistolRecoil = 0;
+
+      if (this.muzzleFlashTimer > 0) {
+        this.muzzleFlashTimer = Math.max(0, this.muzzleFlashTimer - dt);
+        this.muzzleFlashMesh.visible = this.muzzleFlashTimer > 0;
+      } else {
+        this.muzzleFlashMesh.visible = false;
+      }
+
+      const targetReloadTilt = this.isReloading ? 1 : 0;
+      this.pistolReloadTilt +=
+        (targetReloadTilt - this.pistolReloadTilt) * (1 - Math.exp(-12 * dt));
+
+      this.pistolGroup.position.set(
+        0.26,
+        -0.22 - this.pistolReloadTilt * 0.085,
+        -0.45 + this.pistolRecoil * 0.065
+      );
+      this.pistolGroup.rotation.set(
+        this.pistolRecoil * 0.24 - this.pistolReloadTilt * 0.58,
+        0,
+        this.pistolReloadTilt * 0.25
+      );
+    } else {
+      this.muzzleFlashMesh.visible = false;
+    }
+
     this.renderer.render(this.scene, this.camera);
 
     if (this.callbacks.onFpsSample) {
@@ -1563,6 +1751,7 @@ export class GameEngine {
       cancelAnimationFrame(this.rafId);
     }
     this.clearFloatingTexts();
+    this.clearShotTracers();
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);

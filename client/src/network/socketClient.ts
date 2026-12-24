@@ -11,6 +11,7 @@ import type {
   PlayerDamagedEvent,
   PlayerMovedEvent,
   PlayerRespawnedEvent,
+  PlayerShootPayload,
   PlayerState,
   PlayerTransformPayload,
   PortalUnlockedEvent,
@@ -21,7 +22,9 @@ import type {
   ServerToClientEvents,
   ShopItemId,
   ShopPurchaseResultEvent,
+  ShotFiredEvent,
   TeamWipeEvent,
+  WeaponId,
   WorldTickEvent,
 } from '@tld/shared';
 
@@ -46,6 +49,7 @@ export interface SocketClientCallbacks {
   onSceneBonusAwarded?: (summary: LevelBonusSummary) => void;
   onRunCompleted?: (event: RunCompletedEvent) => void;
   onShopPurchaseResult?: (event: ShopPurchaseResultEvent) => void;
+  onShotFired?: (event: ShotFiredEvent) => void;
 }
 
 const DEFAULT_SERVER_URL =
@@ -140,6 +144,10 @@ export class GameSocketClient {
     this.socket.on('shop_purchase_result', (event) => {
       callbacks.onShopPurchaseResult?.(event);
     });
+
+    this.socket.on('shot_fired', (event) => {
+      callbacks.onShotFired?.(event);
+    });
   }
 
   get connected(): boolean {
@@ -216,6 +224,21 @@ export class GameSocketClient {
   sendUseMedkit(): void {
     if (!this.socket.connected) return;
     this.socket.emit('use_medkit');
+  }
+
+  sendSwitchWeapon(weapon: WeaponId): void {
+    if (!this.socket.connected) return;
+    this.socket.emit('switch_weapon', { weapon });
+  }
+
+  sendPlayerShoot(payload: PlayerShootPayload): void {
+    if (!this.socket.connected) return;
+    this.socket.emit('player_shoot', payload);
+  }
+
+  sendReloadWeapon(): void {
+    if (!this.socket.connected) return;
+    this.socket.emit('reload_weapon');
   }
 
   disconnect(): void {

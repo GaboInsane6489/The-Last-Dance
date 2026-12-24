@@ -18,7 +18,8 @@ Plan incremental de cortes verticales cortos enfocados en validar el **Alpha de 
 | **Escalado Dinámico, Drop-in Pulido y High Ledge Grab** | Hito 11 | Completado |
 | **Opciones (Micro-Pestañas) y Tienda de Sesión Inicial** | Hito 12 | Completado |
 | **GitHub, `README.md`, Licencia y Despliegue Real** | Hito 13 | Completado |
-| **Arsenal Primitivo (Pistola, Escopeta, Rifle/SMG)** | Hitos 14 – 15 | Planificados (Siguiente: Hito 14) |
+| **Arsenal Primitivo I (Pistola Hitscan, Recarga `R` y Tienda)** | Hito 14 | Completado |
+| **Arsenal Primitivo II (Escopeta y Rifle/SMG + Inventario)** | Hito 15 | Planificado (Siguiente: Hito 15) |
 | **XP/Habilidades, Arquetipos, Riesgo/Revive y Enemigos** | Hitos 16 – 19 | Planificados |
 | **Mundo 2 + Bosses, Enemigos Voladores y Cierre de Alpha** | Hitos 20 – 22 | Planificados |
 
@@ -38,23 +39,22 @@ Plan incremental de cortes verticales cortos enfocados en validar el **Alpha de 
 - [x] **Hito 10**: Recompensas, moneda de sesión autoritativa (`credits`), cajas de suministros doradas (`SupplyCrateState`) con apertura automática a `1.7 m` (`credits`, `medkit_and_credits`, `bonus_boost` `+25%` daño por `12 s`), bonus de cierre de escenario (`LevelBonusSummary`), audio `playCrateOpen`/`playBonus` y columnas económicas en Victoria.
 - [x] **Hito 11**: Escalado cooperativo determinista `getCoopDifficultyScaling(playerCount)` de `1J` a `4J` (`1.0x`–`1.45x` HP, `1.0x`–`1.22x` daño, `+0`–`+3` corredores extra), drop-in cooperativo sobre spawn elevado sin borrar enemigos dañados y **High Ledge Grab** (`MANTLE_MAX_HEIGHT_DIFF = 1.15 m`, `MANTLE_REACH_MARGIN = 0.32 m`).
 - [x] **Hito 12**: Panel de **Opciones (`O`)** con 5 micro-pestañas y persistencia defensiva en `localStorage` (`userSettings.ts`), **Tienda de Sesión autoritativa (`B`)** sin doble gasto (`SHOP_ITEMS`) y **botiquín portátil (`Q`)** (`+45 HP`, máx. `2`).
+- [x] **Hito 13**: Repositorio GitHub, `README.md`, Licencia MIT (`LICENSE`), scripts raíz de producción, normalización multi-origen de `CORS_ORIGIN`, `GET /health` enriquecido y manifiestos de despliegue (`render.yaml`, `client/vercel.json`, `docs/DEPLOYMENT.md`).
 
 ---
 
 ## Hito Actual (Completado)
 
-- [x] **Hito 13 — Repositorio GitHub, `README.md`, Licencia y Despliegue Real** *(Completado)*
-  - Scripts raíz de producción (`build:shared`, `build:server`, `build:client`, `start:server`), normalización multi-origen de `CORS_ORIGIN`, escucha en `0.0.0.0` y endpoint `GET /health` con `uptimeSec` y `activeRooms`.
-  - Manifiestos listos para producción (`render.yaml` para `server/` en Render y `client/vercel.json` para `client/` en Vercel) y Licencia MIT (`LICENSE`).
-  - Documentación pública completa en `README.md`, guía paso a paso en `docs/DEPLOYMENT.md` y documentación viva actualizada.
+- [x] **Hito 14 — Arsenal Primitivo I: Pistola Hitscan, Recarga `R` e Integración en Tienda** *(Completado)*
+  - `WeaponId = 'melee' | 'pistol'` y `PISTOL_STATS` (`45` daño, `320 ms` cooldown, `28 m` alcance, cargador `12`, reserva máx. `48`, recarga `1350 ms`, *headshot* `x1.5`).
+  - Raycast analítico AABB en servidor (`rayIntersectAABB`) contra `level.blocks` y enemigos vivos para impedir disparos a través de paredes, y recarga segura con `reloadTimers` + `reloadGenByPlayer` + `roundGeneration`.
+  - Viewmodel primitivo con retroceso y *muzzle flash*, trazadores multijugador (`shot_fired`), sonidos `playPistolShot`/`playPistolEmpty`/`playReload`, HUD de arma/munición e integración en Tienda (`pistol` `60 ₡`, `ammo_pack` `35 ₡`).
 
 ---
 
-## Hitos Planificados (Hito 14 – Hito 22)
+## Hitos Planificados (Hito 15 – Hito 22)
 
-- [ ] **Hito 14 — Arsenal Primitivo I (*Pistola* hitscan + recarga `R`, integrada en la Tienda)** *(Siguiente)*
-  - Introducción del combate a distancia con validación autoritativa en servidor (*hitscan*), cargador, recarga con tecla `R` y munición, comprable y recargable directamente desde la Tienda de Sesión.
-- [ ] **Hito 15 — *Escopeta* y *Rifle/SMG* + gestión de arsenal/inventario de sesión**
+- [ ] **Hito 15 — Arsenal Primitivo II (*Escopeta* y *Rifle/SMG* + gestión de arsenal/inventario de sesión)** *(Siguiente)*
   - Expansión del arsenal primitivo con roles diferenciados (corto alcance con dispersión vs fuego sostenido), cambio rápido de armas y gestión de arsenal/inventario durante la sesión.
 - [ ] **Hito 16 — XP de sesión, niveles y Menú de Habilidades y Mejoras**
   - Progresión dentro de la misma partida (sin persistencia aún): ganar XP por bajas/objetivos, subir niveles de sesión y acceder a un **Menú de Habilidades y Mejoras** para subir daño y niveles de habilidades.
