@@ -39,10 +39,10 @@ TheLastDance/
 
 La regla arquitectónica principal del cliente es **aislar por completo el bucle 3D y la red del árbol de renderizado de React**:
 
-1. **React (`client/src/ui/App.tsx`) es estrictamente Lobby, HUD y Overlays de Opciones/Tienda**:
+1. **React (`client/src/ui/App.tsx`) es estrictamente Lobby, HUD Minimalista y Overlays de Opciones/Tienda/Habilidades**:
    - Monta un único `<div ref={canvasHostRef} />` y crea una instancia de `SessionController` en un `useEffect`.
    - **Nunca** ejecuta `requestAnimationFrame`, no instancia objetos de Three.js ni escucha sockets directamente.
-   - Solo se suscribe a snapshots ligeros (`HudSnapshot`) vía `controller.subscribe(setHud)` y gestiona las pantallas declarativas de Lobby, HUD, **Opciones (`O`)** y **Tienda de Sesión (`B`)**.
+   - Solo se suscribe a snapshots ligeros (`HudSnapshot`) vía `controller.subscribe(setHud)` y gestiona las pantallas declarativas de Lobby, HUD minimalista en 4 esquinas, **Opciones (`O`)**, **Tienda de Sesión (`B`)** y **Árbol de Habilidades (`SkillsModal`, `K`)**.
 2. **Orquestador (`client/src/game/sessionController.ts`) y Preferencias (`client/src/game/userSettings.ts`)**:
    - `SessionController` une `GameEngine`, `GameSocketClient` y `SoundManager`, traduce eventos de red en llamadas imperativas al motor 3D y actualiza únicamente los campos de HUD que cambiaron.
    - `userSettings.ts` centraliza la carga, validación defensiva y persistencia en `localStorage` de las preferencias del jugador.
@@ -95,7 +95,7 @@ La regla arquitectónica principal del cliente es **aislar por completo el bucle
 - **Servidor (`SERVER_TICK_MS = 100 ms`, `10 Hz`)**:
   - Ejecuta `tickRoom()` por sala activa: IA de enemigos (persiguen al jugador vivo más cercano), separación entre enemigos, colisión AABB contra bloques y **límites dinámicos por nivel (`level.bounds`)** que reemplazan al clamping fijo anterior, ataques enemigos, daño y muerte de jugadores, programación de respawns, detección de `team_wipe`, decaimiento de temporizadores de potenciadores (`damageBoostRemainingMs` y `staminaBoostRemainingMs`), apertura por proximidad de cajas de suministros y **evaluación autoritativa de microobjetivos** (`eliminate_enemies`, `collect_items`, `hold_zone`).
   - Valida y aplica ataques melee (`handlePlayerAttack`, combinando `BOOST_DAMAGE_MULTIPLIER` si el buff de daño está activo y la mejora acumulable `meleeUpgradeLevel` de la tienda), disparos hitscan de armas de fuego (`player_shoot` mediante `applySpread` y `rayIntersectAABB` usando `WEAPON_STATS`), cambios de arma (`switch_weapon`), recargas (`reload_weapon`), compras en tienda (`buy_shop_item`), consumo de botiquines portátiles (`use_medkit`), recolección de botiquines de suelo, apertura de cajas (`crate_opened`), cálculo de créditos y bonus de escenario (`scene_bonus_awarded`), desbloqueo de portales (`objectives.every(o => o.completed)`) y transiciones de escenario (`SCENE_CHANGE_COOLDOWN_MS = 1500 ms`).
-  - Emite el estado actualizado de enemigos, microobjetivos (`objectives`) y sincronización compacta de jugadores (`PlayerTickSync`: `credits`, `damageBoostRemainingMs`, `staminaBoostRemainingMs`, `meleeUpgradeLevel`, `inventory`, `equippedWeapon`, `ownedWeapons`, `weaponAmmo`, `isReloading`) mediante `world_tick`.
+  - Emite el estado actualizado de enemigos, microobjetivos (`objectives`) y sincronización compacta de jugadores (`PlayerTickSync`: `credits`, `damageBoostRemainingMs`, `staminaBoostRemainingMs`, `meleeUpgradeLevel`, `inventory`, `equippedWeapon`, `ownedWeapons`, `weaponAmmo`, `isReloading`, `skills` / `maxHp`) mediante `world_tick`.
 - **Cliente (`NETWORK_SEND_INTERVAL_MS = 50 ms`, `20 Hz`)**:
   - Simula físicas locales del jugador (`stepPlayerPhysics` en `physics.ts`): caminar (`7.0`), correr (`10.0`), salto (`8.4`), gravedad (`22`), **High Ledge Grab** (*ledge mantle* aéreo), **auto-climb** en suelo, **slide** y **vault**.
   - **High Ledge Grab (`MANTLE_MAX_HEIGHT_DIFF = 1.15 m`, `MANTLE_REACH_MARGIN = 0.32 m`)**: mientras el jugador está en el aire (`!grounded`), el umbral de trepado de bordes alcanza hasta `1.15 m` por encima de los pies con un margen horizontal de alcance de `0.32 m`, lo que permite escalar suavemente bloques de `~2.2 m–2.5 m` tras un salto sin cortes bruscos.
@@ -191,6 +191,32 @@ La regla arquitectónica principal del cliente es **aislar por completo el bucle
   - Permite consumir un botiquín guardado en `PlayerInventory.medkits` en cualquier momento pulsando **`Q`**.
   - El servidor valida que el jugador esté vivo, tenga `medkits > 0` y `hp < MAX_PLAYER_HP`, descuenta una unidad, cura **`+45 HP` (`SHOP_MEDKIT_HEAL = 45`)** hasta el tope de `100 HP` e incrementa `healsUsed`.
 
+### Progresión de Sesión (XP/Niveles), Árbol de Habilidades Global y Mejoras por Arma (Hito 16)
+- **Progresión de XP y niveles autoritativa en servidor (`PlayerSkillState`)**:
+  - Durante la sesión, cada jugador acumula experiencia (`xp`) por acciones de combate y equipo:
+    - **`XP_PER_RUNNER = 20`** al eliminar un `runner`.
+    - **`XP_PER_BRUTE = 55`** al eliminar un `brute`.
+    - **`XP_PER_OBJECTIVE = 40`** al completar un microobjetivo.
+    - **`XP_PER_SCENE_CLEAR = 75`** al superar un escenario.
+  - **Curva de nivel**: el umbral para subir al siguiente nivel sigue la fórmula `xpToNextLevel = 100 + (level - 1) * 60` (`100`, `160`, `220`, `280`, ...).
+  - Cada subida de nivel otorga `+1` punto de habilidad (`skillPoints`), emite **`player_leveled_up`** a la sala y dispara en cliente el sonido procedural **`playLevelUp`** junto con notificación en HUD.
+- **Árbol de Habilidades Global (`GlobalSkillBranch`, coste: `1 skillPoint`, máx. nivel `3` por rama)**:
+  - Accesible desde **`SkillsModal`** (tecla **`K`**) y validado en servidor mediante `upgrade_global_skill` → `skill_upgrade_result`:
+    - **`vitality`**: **`+15 maxHp`** por nivel (hasta `+45 maxHp`, curando proporcionalmente el incremento al mejorar).
+    - **`mobility`**: **`-12%`** de gasto de stamina y **`+12%`** de velocidad de regeneración de stamina por nivel (aplicado en `physics.ts` con sincronización desde `PlayerSkillState`).
+    - **`tactics`**: **`+15%`** de créditos obtenidos por nivel (aplicado autoritativamente en servidor a bajas, objetivos, cajas y bonus).
+- **Mejoras por Arma (`Nv. 1–4`, coste en créditos: `70 / 120 / 180 ₡`)**:
+  - Cada arma poseída en `ownedWeapons` inicia en **`Nv. 1`** y puede mejorarse hasta **`Nv. 4`** mediante `upgrade_weapon` → `skill_upgrade_result` pagando **`70 ₡`** (`Nv. 1 -> 2`), **`120 ₡`** (`Nv. 2 -> 3`) y **`180 ₡`** (`Nv. 3 -> 4`):
+    - **`melee`**: **`+15%`** de daño y **`+10%`** de empuje (*knockback*) por nivel sobre `Nv. 1`.
+    - **Armas de fuego (`pistol`, `shotgun`, `smg`)**: **`+12%`** de daño, **`+2`** balas de cargador por nivel en `pistol`/`shotgun` o **`+6`** por nivel en `smg`, **`+25%`** de reserva máxima y **`-10%`** de tiempo de recarga por nivel sobre `Nv. 1`.
+- **HUD Minimalista en 4 Esquinas y `SkillsModal` (`K`)**:
+  - El HUD en partida despeja el centro de la pantalla (reservado a la mira, *hitmarker* y daño flotante) y distribuye la información esencial en **4 esquinas compactas**:
+    1. **Superior-Izquierda**: código de sala, escenario actual, badge de dificultad, saldo de `credits` y barra compacta de **Nivel / XP** (con indicador de `skillPoints` disponibles).
+    2. **Superior-Derecha**: checklist compacto de microobjetivos del escenario y accesos rápidos discretos (`B` Tienda, `K` Habilidades, `O` Opciones, `H` Ayuda).
+    3. **Inferior-Izquierda**: barra de salud (adaptada a `maxHp` por `vitality`), barra de stamina, temporizadores de buffs activos y contador de botiquines portátiles (`Q`).
+    4. **Inferior-Derecha**: arma equipada con su nivel (`Nv. 1–4`), munición (`cargador / reserva` + indicador de recarga `R`) y barra minimalista de slots `1–4`.
+  - La **leyenda de controles (`H`) permanece oculta por defecto** al entrar a partida para mantener una vista limpia y puede alternarse en cualquier momento con `H`.
+
 ### Apartado de Opciones (`O`) y Persistencia Defensiva (`client/src/game/userSettings.ts`)
 - Accesible mediante la tecla **`O`** (y botón en Lobby/HUD), organizado en **5 micro-pestañas**:
   1. **Controles**: sensibilidad de ratón y referencia rápida de teclas (`WASD`, `Shift`, `C`, `Q`, `B`, `O`, `H`).
@@ -236,6 +262,8 @@ La regla arquitectónica principal del cliente es **aislar por completo el bucle
 - **`RoomPhase`**: `'lobby' | 'playing' | 'victory'`
 - **`FirearmId`**: `'pistol' | 'shotgun' | 'smg'`
 - **`WeaponId`**: `'melee' | FirearmId` (`'melee' | 'pistol' | 'shotgun' | 'smg'`)
+- **`GlobalSkillBranch`**: `'vitality' | 'mobility' | 'tactics'`
+- **`PlayerSkillState`**: estado de progresión de sesión del jugador (`level`, `xp`, `xpToNextLevel`, `skillPoints`, `globalSkills: Record<GlobalSkillBranch, number>` con rango `0–3` y `weaponLevels: Record<WeaponId, number>` con rango `1–4`).
 - **`WEAPON_STATS`**: tabla unificada indexada por `FirearmId` (`pistol`, `shotgun`, `smg`) con daño, cadencia (`fireCooldownMs`), alcance (`range`), cargador (`magSize`), reserva máxima (`reserveMax`), recarga (`reloadDurationMs`), perdigones (`pellets`), dispersión (`spreadRad`), multiplicador de *headshot* (`headshotMultiplier`), modo automático (`automatic`) y empuje (`knockbackDist` de escopeta).
 - **`ObjectiveType`**: `'eliminate_enemies' | 'collect_items' | 'hold_zone'`
 - **`ObjectiveDefinition`**: definición declarativa en `LEVELS` por escenario (`id`, `type`, `label`, `target`, y configuración específica: lista de ítems con posición para `collect_items` o centro/radio/duración para `hold_zone`).
@@ -245,11 +273,11 @@ La regla arquitectónica principal del cliente es **aislar por completo el bucle
 - **`LevelBonusSummary`**: resumen autoritativo de bonus otorgados al cerrar un escenario (`noDeathBonus`, `speedBonus`, `allCratesBonus`, total de créditos otorgados).
 - **`PlayerInventory`**: inventario portable de sesión por jugador (`{ medkits: number }`, acotado por `SHOP_MEDKIT_MAX = 2`).
 - **`SHOP_ITEMS`**: catálogo compartido con los ítems adquiribles en la Tienda de Sesión agrupados en Armas/Munición (`pistol`, `ammo_pack`, `shotgun`, `shotgun_ammo`, `smg`, `smg_ammo`) y Suministros (`medkit_pack`, `damage_tonic`, `stamina_tonic`, `boots_upgrade`), su coste en `credits` y metadatos de efecto.
-- **`PlayerTickSync`**: proyección ligera sincronizada en `world_tick` con el estado económico, inventario, potenciadores y arsenal por jugador (incluyendo `credits`, `cratesOpened`, `damageBoostRemainingMs`, `staminaBoostRemainingMs`, `meleeUpgradeLevel`, `inventory`/`medkits`, `equippedWeapon`, `ownedWeapons`, `weaponAmmo` e `isReloading`).
+- **`PlayerTickSync`**: proyección ligera sincronizada en `world_tick` con el estado económico, inventario, potenciadores, arsenal y progresión por jugador (incluyendo `credits`, `cratesOpened`, `damageBoostRemainingMs`, `staminaBoostRemainingMs`, `meleeUpgradeLevel`, `inventory`/`medkits`, `equippedWeapon`, `ownedWeapons`, `weaponAmmo`, `isReloading`, `maxHp` y `skills: PlayerSkillState`).
 - **`PlayerMatchStats`**: `{ kills: number; damageDealt: number; deaths: number; healsUsed: number; credits: number; cratesOpened: number }`
 - **`PlayerState`**:
   - Identidad y apariencia: `id`, `name`, `color`
-  - Transform, combate y arsenal: `position: Vec3`, `yaw`, `pitch`, `hp`, `isAlive`, `damageBoostRemainingMs: number`, `staminaBoostRemainingMs: number`, `meleeUpgradeLevel: number`, `inventory: PlayerInventory`, `equippedWeapon: WeaponId`, `ownedWeapons: WeaponId[]`, `weaponAmmo: WeaponAmmoState` (`Record<FirearmId, { inMag: number; reserve: number }>`), `isReloading: boolean`
+  - Transform, combate, arsenal y habilidades: `position: Vec3`, `yaw`, `pitch`, `hp`, `maxHp`, `isAlive`, `damageBoostRemainingMs: number`, `staminaBoostRemainingMs: number`, `meleeUpgradeLevel: number`, `inventory: PlayerInventory`, `equippedWeapon: WeaponId`, `ownedWeapons: WeaponId[]`, `weaponAmmo: WeaponAmmoState` (`Record<FirearmId, { inMag: number; reserve: number }>`), `isReloading: boolean`, `skills: PlayerSkillState`
   - Lobby y estadísticas: `isReady: boolean`, `stats: PlayerMatchStats` (el rol de Host se identifica vía `hostId` en `RoomState`)
 - **`DifficultyScale`**: perfil de dificultad dinámica calculado por `getCoopDifficultyScaling(playerCount)` (`playerCount`, `hpMultiplier`, `damageMultiplier`, `extraRunners`, etiqueta de dificultad) y sincronizado con Lobby/HUD.
 - **`RoomState`**:
@@ -272,7 +300,9 @@ La regla arquitectónica principal del cliente es **aislar por completo el bucle
 | `player_shoot` | `{ origin: Vec3, direction: Vec3 }` | Valida estado vivo, arma de fuego equipada en `ownedWeapons`, `!isReloading`, cadencia (`WEAPON_STATS[weaponId].fireCooldownMs`) y munición (`weaponAmmo[weaponId].inMag > 0`); aplica dispersión autoritativa en servidor (`applySpread`), ejecuta `rayIntersectAABB` por perdigón contra `level.blocks` y enemigos vivos (con headshot y knockback de escopeta), descuenta munición y emite un único `shot_fired` (`weaponId` + `hits[]`) y `enemy_hit` (si impacta). |
 | `reload_weapon` | *(sin payload)* | Inicia una recarga autoritativa del arma de fuego equipada (`WEAPON_STATS[weaponId].reloadDurationMs`) si su cargador no está lleno y hay reserva (`weaponAmmo[weaponId].reserve > 0`), protegida por `reloadTimers`, `reloadGenByPlayer` y `roundGeneration`. |
 | `buy_shop_item` | `{ itemId: ShopItemId }` | Valida saldo (`credits`), estado vivo y topes (`SHOP_MEDKIT_MAX`, `SHOP_MELEE_UPGRADE_MAX`, posesión en `ownedWeapons` y tope de reserva en `weaponAmmo`) de forma atómica sin doble gasto; aplica la compra y responde mediante `shop_purchase_result`. |
-| `use_medkit` | *(sin payload)* | Consume `1` botiquín de `PlayerInventory.medkits` si el jugador está vivo y con `hp < MAX_PLAYER_HP`; cura `+45 HP` (`SHOP_MEDKIT_HEAL`), incrementa `healsUsed` y sincroniza el estado. |
+| `upgrade_global_skill` | `{ branch: GlobalSkillBranch }` | Valida fase `'playing'`, `skillPoints >= 1` y rango actual `< 3` en la rama (`vitality`, `mobility` o `tactics`); descuenta `1 skillPoint`, aplica el efecto (incluyendo nuevo `maxHp` en `vitality`) y responde mediante `skill_upgrade_result`. |
+| `upgrade_weapon` | `{ weaponId: WeaponId }` | Valida fase `'playing'`, posesión en `ownedWeapons`, nivel actual `< 4` y saldo suficiente (`70 / 120 / 180 ₡`); descuenta `credits`, sube el nivel del arma (`Nv. 1–4`), ajusta cargador/reserva/estadísticas y responde mediante `skill_upgrade_result`. |
+| `use_medkit` | *(sin payload)* | Consume `1` botiquín de `PlayerInventory.medkits` si el jugador está vivo y con `hp < maxHp`; cura `+45 HP` (`SHOP_MEDKIT_HEAL`), incrementa `healsUsed` y sincroniza el estado. |
 | `restart_run` | *(sin payload)* | Reinicia la partida completa a `scene_1` en fase `'playing'`, reinicia estadísticas y emite `scene_changed` / `match_started` a toda la sala. |
 
 ### `ServerToClientEvents` (`shared/src/types.ts`)
@@ -294,6 +324,8 @@ La regla arquitectónica principal del cliente es **aislar por completo el bucle
 | `crate_opened` | `CrateOpenedEvent` | Confirmación autoritativa de apertura por proximidad de una caja de suministros (`crateId`, `openedBy`, `rewardKind`, créditos/curación/buff aplicados; dispara `playCrateOpen` y feedback en HUD). |
 | `scene_bonus_awarded` | `SceneBonusAwardedEvent` | Resumen autoritativo `LevelBonusSummary` (`noDeathBonus`, `speedBonus`, `allCratesBonus`) otorgado al completar un escenario (dispara `playBonus` y notificación en HUD). |
 | `shop_purchase_result` | `ShopPurchaseResultEvent` | Resultado autoritativo de una compra en tienda (`ok`, `itemId`, saldo actualizado de `credits`, inventario/mejora aplicada o motivo de error para feedback en UI). |
+| `skill_upgrade_result` | `SkillUpgradeResultEvent` | Resultado autoritativo de una mejora en el Árbol Global (`upgrade_global_skill`) o por arma (`upgrade_weapon`) con estado `ok`, tipo/objetivo, `skills` actualizado, `credits` y motivo de error si fue rechazada. |
+| `player_leveled_up` | `PlayerLeveledUpEvent` | Notifica que un jugador subió de nivel de sesión (`playerId`, `newLevel`, `skillPoints`, `xp`, `xpToNextLevel`); dispara el sonido `playLevelUp` y aviso en HUD. |
 | `portal_unlocked` | `PortalUnlockedEvent` | Todos los microobjetivos del escenario fueron completados (`objectives.every(o => o.completed)`); el portal queda abierto. |
 | `team_wipe` | `TeamWipeEvent` | Todos los jugadores cayeron; reinicio completo del escenario actual (incluye reinicio de `objectives`). |
 | `pickup_consumed` | `PickupConsumedEvent` | Un jugador recogió un botiquín (`pickupId`, `playerHp`, `healAmount`); incrementa `healsUsed`. |
@@ -389,6 +421,22 @@ Todas las armas de fuego (`FirearmId = 'pistol' | 'shotgun' | 'smg'`) comparten 
 | Dispersión (`spreadRad`) | `0` | `0.085 rad` | `0.028 rad` | Aplicada autoritativamente en servidor vía `applySpread` |
 | *Headshot* (`headshotMultiplier`) | `1.5x` | `1.25x` | `1.4x` | Evaluado sobre el tercio superior del AABB enemigo |
 | Empuje (`knockbackDist`) | `0` | `1.5 m` | `0` | Empuje de escopeta acotado a obstáculos AABB y `level.bounds` |
+
+### Progresión XP, Árbol de Habilidades Global y Mejoras por Arma (Hito 16)
+
+| Constante / Regla | Valor | Notas |
+| :--- | :--- | :--- |
+| `XP_PER_RUNNER` | `20` | XP otorgada al eliminar un `runner` |
+| `XP_PER_BRUTE` | `55` | XP otorgada al eliminar un `brute` |
+| `XP_PER_OBJECTIVE` | `40` | XP otorgada al completar un microobjetivo |
+| `XP_PER_SCENE_CLEAR` | `75` | XP otorgada al superar un escenario |
+| `xpToNextLevel(level)` | `100 + (level - 1) * 60` | Curva de experiencia requerida por nivel (`100`, `160`, `220`, ...) |
+| Árbol Global — `vitality` (máx. 3) | `+15 maxHp` / nivel | Coste: `1 skillPoint` por rango (hasta `+45 maxHp`) |
+| Árbol Global — `mobility` (máx. 3) | `-12%` gasto / `+12%` regen stamina / nivel | Coste: `1 skillPoint` por rango; aplicado en `physics.ts` |
+| Árbol Global — `tactics` (máx. 3) | `+15%` créditos / nivel | Coste: `1 skillPoint` por rango; aplicado en recompensas de servidor |
+| Mejoras por Arma (`Nv. 1–4`) — Costes | `70 / 120 / 180 ₡` | Costes en créditos para subir a `Nv. 2`, `Nv. 3` y `Nv. 4` |
+| Mejora `melee` (por nivel sobre `Nv. 1`) | `+15%` daño / `+10%` empuje | Aplicado a ataques `light` y `kick` en servidor |
+| Mejora armas de fuego (por nivel sobre `Nv. 1`) | `+12%` daño, `+2`/`+6` cargador, `+25%` reserva, `-10%` recarga | `+2` cargador en `pistol`/`shotgun`; `+6` cargador en `smg` |
 
 ### Stamina y Parkour Avanzado (Local en Cliente)
 

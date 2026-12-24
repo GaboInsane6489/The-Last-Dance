@@ -21,8 +21,8 @@ Plan incremental de cortes verticales cortos enfocados en validar el **Alpha de 
 | **Arsenal Primitivo I (Pistola Hitscan, Recarga `R` y Tienda)** | Hito 14 | Completado |
 | **Identidad Visual de GitHub, Logo SVG, Favicon y README Neón** | Hito 14.5 | Completado |
 | **Arsenal Primitivo II (Escopeta, Rifle/SMG y Gestión de Arsenal)** | Hito 15 | Completado |
-| **HUD Minimalista + Árbol de Habilidades Global y por Arma** | Hito 16 | Planificado (Siguiente: Hito 16) |
-| **Enemigo `climber`, Detección/Alerta y Ruido de Disparo** | Hito 17 | Planificado |
+| **HUD Minimalista + Árbol de Habilidades Global y por Arma** | Hito 16 | Completado |
+| **Enemigo `climber`, Detección/Alerta y Ruido de Disparo** | Hito 17 | Planificado (Siguiente: Hito 17) |
 | **Verticalidad Avanzada (Multipiso, Ascensores y Tirolinas)** | Hito 18 | Planificado |
 | **Investigación y Optimización de Performance** | Hito 19 | Planificado |
 | **Secuencias, 4 Arquetipos, Mundo 2 + Bosses, Voladores y BD/`.glb`** | Hito 20+ | Planificado |
@@ -46,25 +46,23 @@ Plan incremental de cortes verticales cortos enfocados en validar el **Alpha de 
 - [x] **Hito 13**: Repositorio GitHub, `README.md`, Licencia MIT (`LICENSE`), scripts raíz de producción, normalización multi-origen de `CORS_ORIGIN`, `GET /health` enriquecido y manifiestos de despliegue (`render.yaml`, `client/vercel.json`, `docs/DEPLOYMENT.md`).
 - [x] **Hito 14**: Arsenal Primitivo I — `WeaponId = 'melee' | 'pistol'`, `PISTOL_STATS` (`45` daño, `320 ms` cooldown, `28 m` alcance, cargador `12`, reserva máx. `48`, recarga `1350 ms`, *headshot* `x1.5`), raycast analítico AABB contra `level.blocks` y enemigos vivos, recarga segura (`reloadTimers` + `reloadGenByPlayer` + `roundGeneration`), viewmodel con retroceso/*muzzle flash*, trazadores (`shot_fired`), audio (`playPistolShot`/`playPistolEmpty`/`playReload`) e integración en Tienda (`pistol` `60 ₡`, `ammo_pack` `35 ₡`).
 - [x] **Hito 14.5**: Identidad Visual de GitHub, Logo SVG, Favicon y README Neón — banner SVG principal, separadores vectoriales, iconos SVG en `docs/assets/icons/`, favicon, rediseño integral de `README.md` sin emojis con badges `shields.io` y enlaces en vivo a Vercel y Render, y Licencia MIT actualizada.
+- [x] **Hito 15**: Arsenal Primitivo II — `WeaponId = 'melee' | 'pistol' | 'shotgun' | 'smg'`, `FirearmId`, tabla unificada `WEAPON_STATS`, gestión de arsenal con `ownedWeapons` + `weaponAmmo`, dispersión autoritativa en servidor (`applySpread`) con 6 perdigones agrupados en `shot_fired.hits` + empuje de escopeta, ráfaga automática de SMG (`110 ms`), viewmodels, cambio rápido `1–4` + rueda del mouse, audio `playShotgunShot`/`playSmgShot` y Tienda agrupada (*Armas/Munición* y *Suministros*).
 
 ---
 
 ## Hito Actual (Completado)
 
-- [x] **Hito 15 — Arsenal Primitivo II: Escopeta, Rifle/SMG y Gestión de Arsenal** *(Completado)*
-  - `WeaponId = 'melee' | 'pistol' | 'shotgun' | 'smg'`, `FirearmId`, tabla unificada `WEAPON_STATS` y gestión de arsenal mediante `ownedWeapons` + `weaponAmmo`.
-  - Dispersión autoritativa en servidor (`applySpread`) con 6 perdigones de escopeta agrupados en un único evento `shot_fired.hits` + empuje (*knockback*), y ráfaga automática de SMG a `110 ms`.
-  - Viewmodels primitivos, cambio rápido `1–4` + rueda del mouse, sonidos procedurales `playShotgunShot` y `playSmgShot`, y Tienda de Sesión (`B`) agrupada en *Armas/Munición* (`shotgun` `95 ₡`, `shotgun_ammo` `40 ₡`, `smg` `115 ₡`, `smg_ammo` `40 ₡`) y *Suministros*.
+- [x] **Hito 16 — HUD Minimalista y Árbol de Habilidades Global y por Arma** *(Completado)*
+  - Rediseño del HUD a una presentación minimalista en 4 esquinas con leyenda de ayuda oculta por defecto (`H`) y modal **`SkillsModal`** accesible con `K`.
+  - Progresión autoritativa de sesión XP/niveles (`XP_PER_RUNNER = 20`, `XP_PER_BRUTE = 55`, `XP_PER_OBJECTIVE = 40`, `XP_PER_SCENE_CLEAR = 75`, curva `100 + (level - 1) * 60`) con sonido `playLevelUp` y evento `player_leveled_up`.
+  - Árbol Global de 3 ramas con `skillPoints` (`vitality` `+15 maxHp`, `mobility` `-12%` gasto / `+12%` regen stamina, `tactics` `+15%` créditos; máx. nivel `3`) y Mejoras por Arma `Nv. 1–4` con créditos (`70 / 120 / 180 ₡`: `melee` `+15%` daño / `+10%` empuje; armas de fuego `+12%` daño, `+2`/`+6` cargador, `+25%` reserva, `-10%` recarga).
 
 ---
 
-## Hitos Planificados (Hito 16 – Hito 20+)
+## Hitos Planificados (Hito 17 – Hito 20+)
 
-- [ ] **Hito 16 — HUD minimalista + Árbol de habilidades global y por arma (con niveles de arma en sesión)** *(Siguiente)*
-  - Rediseño del HUD a una presentación más limpia y minimalista durante la partida.
-  - Árbol de habilidades global y por arma con niveles de arma acumulables dentro de la sesión.
-- [ ] **Hito 17 — Enemigo `climber` + sistema de detección/alerta (`idle -> alert -> chase`) y ruido de disparo**
-  - Nuevo tipo de enemigo `climber` capaz de trepar posiciones elevadas (`1` en `scene_4`, `2` en `scene_5`).
+- [ ] **Hito 17 — Enemigo `climber` (parkour moderado: 1 en `scene_4`, 2 en `scene_5`) + sistema de detección/alerta (`idle -> alert -> chase`) y ruido de disparo** *(Siguiente)*
+  - Nuevo tipo de enemigo `climber` con parkour moderado capaz de escalar posiciones elevadas (`1` en `scene_4`, `2` en `scene_5`).
   - Máquina de estados de detección/alerta (`idle -> alert -> chase`) sensible a línea de visión y ruido de disparo.
 - [ ] **Hito 18 — Verticalidad avanzada (edificios multipiso, ascensores simples y tirolinas) + expansión de mapas**
   - Incorporación de estructuras multipiso, ascensores simples y tirolinas para explotar al máximo el parkour y el posicionamiento táctico en mapas expandidos.

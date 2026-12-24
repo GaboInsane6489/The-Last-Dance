@@ -2,7 +2,7 @@ import {
   SHOP_ITEMS,
   SHOP_MEDKIT_MAX,
   SHOP_MELEE_UPGRADE_MAX,
-  WEAPON_STATS,
+  getEffectiveFirearmStats,
   type FirearmId,
   type ShopItemId,
   type WeaponAmmoState,
@@ -14,6 +14,7 @@ interface ShopModalProps {
   medkits: number;
   meleeUpgradeLevel: number;
   ownedWeapons: WeaponId[];
+  weaponLevels: Record<WeaponId, number>;
   weaponAmmo: WeaponAmmoState;
   damageBoostRemainingMs: number;
   staminaBoostRemainingMs: number;
@@ -60,6 +61,7 @@ export function ShopModal({
   medkits,
   meleeUpgradeLevel,
   ownedWeapons,
+  weaponLevels,
   weaponAmmo,
   damageBoostRemainingMs,
   staminaBoostRemainingMs,
@@ -80,10 +82,14 @@ export function ShopModal({
     const ownsAmmoTarget =
       ammoTarget !== null && ownedWeapons.includes(ammoTarget);
     const isAmmoLocked = ammoTarget !== null && !ownsAmmoTarget;
+    const ammoEffectiveMax =
+      ammoTarget !== null
+        ? getEffectiveFirearmStats(ammoTarget, weaponLevels[ammoTarget]).reserveMax
+        : 0;
     const isAmmoMax =
       ammoTarget !== null &&
       ownsAmmoTarget &&
-      weaponAmmo[ammoTarget].reserve >= WEAPON_STATS[ammoTarget].reserveMax;
+      weaponAmmo[ammoTarget].reserve >= ammoEffectiveMax;
 
     const isMaxed = isMedkitMax || isUpgradeMax || isAmmoMax;
     const canAfford = credits >= item.cost;
@@ -104,7 +110,7 @@ export function ShopModal({
         : `Compra única ${WEAPON_SLOT_LABEL[itemId]}`;
     } else if (ammoTarget !== null) {
       statusBadge = ownsAmmoTarget
-        ? `Reserva: ${weaponAmmo[ammoTarget].reserve}/${WEAPON_STATS[ammoTarget].reserveMax}`
+        ? `Reserva: ${weaponAmmo[ammoTarget].reserve}/${ammoEffectiveMax}`
         : `Requiere ${WEAPON_SHORT_NAME[ammoTarget]}`;
     }
 

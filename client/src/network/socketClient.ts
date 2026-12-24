@@ -3,12 +3,14 @@ import type {
   ClientToServerEvents,
   CrateOpenedEvent,
   EnemyHitEvent,
+  GlobalSkillBranch,
   JoinRoomAck,
   LevelBonusSummary,
   ObjectiveCompletedEvent,
   PickupConsumedEvent,
   PlayerAttackPayload,
   PlayerDamagedEvent,
+  PlayerLeveledUpEvent,
   PlayerMovedEvent,
   PlayerRespawnedEvent,
   PlayerShootPayload,
@@ -23,6 +25,7 @@ import type {
   ShopItemId,
   ShopPurchaseResultEvent,
   ShotFiredEvent,
+  SkillUpgradeResultEvent,
   TeamWipeEvent,
   WeaponId,
   WorldTickEvent,
@@ -50,6 +53,8 @@ export interface SocketClientCallbacks {
   onRunCompleted?: (event: RunCompletedEvent) => void;
   onShopPurchaseResult?: (event: ShopPurchaseResultEvent) => void;
   onShotFired?: (event: ShotFiredEvent) => void;
+  onSkillUpgradeResult?: (event: SkillUpgradeResultEvent) => void;
+  onPlayerLeveledUp?: (event: PlayerLeveledUpEvent) => void;
 }
 
 const DEFAULT_SERVER_URL =
@@ -148,6 +153,14 @@ export class GameSocketClient {
     this.socket.on('shot_fired', (event) => {
       callbacks.onShotFired?.(event);
     });
+
+    this.socket.on('skill_upgrade_result', (event) => {
+      callbacks.onSkillUpgradeResult?.(event);
+    });
+
+    this.socket.on('player_leveled_up', (event) => {
+      callbacks.onPlayerLeveledUp?.(event);
+    });
   }
 
   get connected(): boolean {
@@ -239,6 +252,16 @@ export class GameSocketClient {
   sendReloadWeapon(): void {
     if (!this.socket.connected) return;
     this.socket.emit('reload_weapon');
+  }
+
+  sendUpgradeGlobalSkill(branch: GlobalSkillBranch): void {
+    if (!this.socket.connected) return;
+    this.socket.emit('upgrade_global_skill', { branch });
+  }
+
+  sendUpgradeWeapon(weaponId: WeaponId): void {
+    if (!this.socket.connected) return;
+    this.socket.emit('upgrade_weapon', { weaponId });
   }
 
   disconnect(): void {

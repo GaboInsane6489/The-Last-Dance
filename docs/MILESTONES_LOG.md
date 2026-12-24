@@ -331,7 +331,32 @@ Bitácora concisa de cada corte vertical completado, lo validado en pruebas y lo
 
 ---
 
-## Plantilla para Futuros Hitos (Hito 16+)
+## Hito 16 — HUD Minimalista y Árbol de Habilidades Global y por Arma
+- **Objetivo**: Rediseñar el HUD en partida a una disposición minimalista limpia en 4 esquinas e introducir una progresión de sesión autoritativa basada en XP/niveles con un Árbol de Habilidades Global de 3 ramas (`skillPoints`) y mejoras progresivas por arma (`Nv. 1–4`) financiadas con créditos.
+- **Qué se construyó**:
+  - **Progresión de sesión XP/Niveles, Árbol Global y Mejoras por Arma (`shared/src/types.ts`)**:
+    - Nuevos contratos `GlobalSkillBranch = 'vitality' | 'mobility' | 'tactics'` y `PlayerSkillState` (nivel de sesión, XP acumulada, `xpToNextLevel`, `skillPoints`, rangos por rama global `0–3` y nivel `1–4` por cada `WeaponId`), integrados en `PlayerState` y `PlayerTickSync`.
+    - Fórmulas y constantes de XP autoritativas: `XP_PER_RUNNER = 20`, `XP_PER_BRUTE = 55`, `XP_PER_OBJECTIVE = 40`, `XP_PER_SCENE_CLEAR = 75` y curva de subida de nivel `xpToNextLevel = 100 + (level - 1) * 60`.
+    - Efectos del **Árbol Global** (3 ramas con `skillPoints`, máx. nivel `3` por rama): **`vitality`** (`+15 maxHp` por nivel), **`mobility`** (`-12%` gasto de stamina / `+12%` regeneración por nivel) y **`tactics`** (`+15%` créditos obtenidos por nivel).
+    - **Mejoras por Arma (`Nv. 1–4`)** con costes escalonados en créditos (`70 / 120 / 180 ₡`): en `melee` (`+15%` daño / `+10%` empuje por nivel) y en armas de fuego (`+12%` daño, `+2` cargador en `pistol`/`shotgun` o `+6` en `smg`, `+25%` reserva máxima y `-10%` tiempo de recarga por nivel).
+    - Nuevos eventos de red: `upgrade_global_skill` y `upgrade_weapon` en `ClientToServerEvents`, y `skill_upgrade_result` y `player_leveled_up` en `ServerToClientEvents`.
+  - **Autoridad de progresión y mejoras en servidor (`server/src/roomManager.ts`)**:
+    - Otorgamiento autoritativo de XP al eliminar enemigos (`runner`/`brute`), completar microobjetivos y superar escenarios, procesando subidas de nivel (`player_leveled_up`) con entrega de `skillPoints`.
+    - Validación atómica de mejoras globales (`upgrade_global_skill` descontando `skillPoints`, tope `3`) y mejoras de arma (`upgrade_weapon` validando posesión en `ownedWeapons`, tope `Nv. 4` y saldo de `credits` `70 / 120 / 180 ₡`), aplicando de inmediato el nuevo `maxHp`, escalado de créditos (`tactics`), daño/empuje/cargador/reserva/recarga y respondiendo con `skill_upgrade_result`.
+  - **HUD Minimalista en 4 esquinas, `SkillsModal` (`K`) y Audio (`client/`)**:
+    - Rediseño del HUD en partida a una distribución minimalista en **4 esquinas** (superior-izquierda: sala/escena/dificultad/créditos y nivel/XP; superior-derecha: microobjetivos compactos y accesos rápidos; inferior-izquierda: salud dinámica, stamina, buffs y botiquín `Q`; inferior-derecha: arma equipada con nivel, munición y slots `1–4`), manteniendo la **leyenda de ayuda oculta por defecto** y alternable con `H`.
+    - Nuevo modal **`SkillsModal`** accesible con la tecla **`K`** (y botón discreto en HUD) con pestañas para el Árbol Global (`vitality`, `mobility`, `tactics`) y Mejoras por Arma (`Nv. 1–4`), mostrando costes, nivel actual y vista previa del siguiente rango.
+    - Nuevo efecto procedural **`playLevelUp`** en `SoundManager` al subir de nivel (`player_leveled_up`), junto con aplicación en cliente de los modificadores de `mobility` sobre gasto/regeneración de stamina en `physics.ts`.
+- **Qué se validó**:
+  - Compuertas `npm.cmd run typecheck` y `npm.cmd run build` en los 3 paquetes (`shared`, `server`, `client`).
+  - Acumulación autoritativa de XP (`20 / 55 / 40 / 75`), subidas de nivel con `100 + (level - 1) * 60` y `playLevelUp`, inversión de `skillPoints` en `vitality`/`mobility`/`tactics` (máx. 3), mejoras de arma `Nv. 1–4` (`70 / 120 / 180 ₡`) con recálculo de daño/empuje/cargador/reserva/recarga, `SkillsModal` (`K`) y disposición minimalista del HUD en 4 esquinas con ayuda oculta por defecto (`H`).
+- **Ajustes clave**:
+  - Separar la economía de progreso en dos divisas complementarias (`skillPoints` por XP para el Árbol Global y `credits` para la Tienda y Mejoras por Arma `Nv. 1–4`) evita que comprar armas o suministros bloquee el crecimiento del personaje y da decisiones claras entre invertir en arsenal o potenciar el arma favorita.
+  - Ocultar por defecto la leyenda de controles (`H`) y compactar el HUD en las 4 esquinas maximiza el campo de visión 3D durante el parkour y combate en primera persona.
+
+---
+
+## Plantilla para Futuros Hitos (Hito 17+)
 
 ```markdown
 ## Hito N — <Título corto del corte vertical>

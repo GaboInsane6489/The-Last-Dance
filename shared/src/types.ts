@@ -80,6 +80,101 @@ export const WEAPON_STATS: Record<FirearmId, FirearmStats> = {
 
 export const PISTOL_STATS = WEAPON_STATS.pistol;
 
+export type GlobalSkillBranch = 'vitality' | 'mobility' | 'tactics';
+
+export interface PlayerSkillState {
+  global: Record<GlobalSkillBranch, number>;
+  weaponLevels: Record<WeaponId, number>;
+}
+
+export interface UpgradeGlobalSkillPayload {
+  branch: GlobalSkillBranch;
+}
+
+export interface UpgradeWeaponPayload {
+  weaponId: WeaponId;
+}
+
+export interface SkillUpgradeResultEvent {
+  ok: boolean;
+  kind: 'global' | 'weapon';
+  id: string;
+  reason?: string;
+}
+
+export interface PlayerLeveledUpEvent {
+  playerId: string;
+  level: number;
+  skillPoints: number;
+}
+
+export const XP_PER_RUNNER = 20;
+export const XP_PER_BRUTE = 55;
+export const XP_PER_OBJECTIVE = 40;
+export const XP_PER_SCENE_CLEAR = 75;
+export const MAX_GLOBAL_SKILL_LEVEL = 3;
+export const MAX_WEAPON_LEVEL = 4;
+export const VITALITY_HP_PER_LEVEL = 15;
+export const MOBILITY_STEP = 0.12;
+export const TACTICS_CREDITS_STEP = 0.15;
+export const WEAPON_UPGRADE_COSTS = [70, 120, 180] as const;
+
+export function getXpToNextLevel(level: number): number {
+  return 100 + Math.max(0, level - 1) * 60;
+}
+
+export function createInitialSkillState(): PlayerSkillState {
+  return {
+    global: { vitality: 0, mobility: 0, tactics: 0 },
+    weaponLevels: { melee: 1, pistol: 1, shotgun: 1, smg: 1 },
+  };
+}
+
+export function getWeaponUpgradeCost(currentLevel: number): number | null {
+  if (currentLevel < 1 || currentLevel >= MAX_WEAPON_LEVEL) {
+    return null;
+  }
+  return WEAPON_UPGRADE_COSTS[currentLevel - 1] ?? null;
+}
+
+export function getEffectiveFirearmStats(
+  weaponId: FirearmId,
+  weaponLevel: number
+): FirearmStats {
+  const base = WEAPON_STATS[weaponId];
+  const extraLevels = Math.max(
+    0,
+    Math.min(MAX_WEAPON_LEVEL, Math.floor(weaponLevel)) - 1
+  );
+  if (extraLevels === 0) {
+    return { ...base };
+  }
+  const magBonusPerLevel = weaponId === 'smg' ? 6 : 2;
+  return {
+    ...base,
+    damage: Math.round(base.damage * (1 + extraLevels * 0.12)),
+    magSize: base.magSize + extraLevels * magBonusPerLevel,
+    reserveMax: Math.round(base.reserveMax * (1 + extraLevels * 0.25)),
+    reloadDurationMs: Math.round(
+      base.reloadDurationMs * Math.max(0.5, 1 - extraLevels * 0.1)
+    ),
+  };
+}
+
+export function getMeleeWeaponBonus(weaponLevel: number): {
+  damageMult: number;
+  knockbackMult: number;
+} {
+  const extraLevels = Math.max(
+    0,
+    Math.min(MAX_WEAPON_LEVEL, Math.floor(weaponLevel)) - 1
+  );
+  return {
+    damageMult: 1 + extraLevels * 0.15,
+    knockbackMult: 1 + extraLevels * 0.1,
+  };
+}
+
 export type WeaponAmmoState = Record<FirearmId, { inMag: number; reserve: number }>;
 
 export function isFirearm(w: WeaponId): w is FirearmId {
@@ -148,6 +243,11 @@ export interface PlayerState {
   yaw: number;
   pitch: number;
   hp: number;
+  maxHp: number;
+  xp: number;
+  level: number;
+  skillPoints: number;
+  skills: PlayerSkillState;
   isAlive: boolean;
   isReady: boolean;
   isHost: boolean;
@@ -213,6 +313,11 @@ export interface LevelBonusSummary {
 export interface PlayerTickSync {
   id: string;
   hp: number;
+  maxHp: number;
+  xp: number;
+  level: number;
+  skillPoints: number;
+  skills: PlayerSkillState;
   credits: number;
   cratesOpened: number;
   damageBoostRemainingMs: number;
@@ -438,6 +543,8 @@ export interface ClientToServerEvents {
   switch_weapon: (payload: SwitchWeaponPayload) => void;
   player_shoot: (payload: PlayerShootPayload) => void;
   reload_weapon: () => void;
+  upgrade_global_skill: (payload: UpgradeGlobalSkillPayload) => void;
+  upgrade_weapon: (payload: UpgradeWeaponPayload) => void;
 }
 
 export interface ServerToClientEvents {
@@ -460,6 +567,8 @@ export interface ServerToClientEvents {
   run_completed: (event: RunCompletedEvent) => void;
   shop_purchase_result: (event: ShopPurchaseResultEvent) => void;
   shot_fired: (event: ShotFiredEvent) => void;
+  skill_upgrade_result: (event: SkillUpgradeResultEvent) => void;
+  player_leveled_up: (event: PlayerLeveledUpEvent) => void;
 }
 
 export const MAX_PLAYERS_PER_ROOM = 4;

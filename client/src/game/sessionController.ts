@@ -11,13 +11,17 @@ import {
   SHOP_MELEE_UPGRADE_STEP,
   WEAPON_STATS,
   createEmptyWeaponAmmo,
+  createInitialSkillState,
   getCoopDifficultyScaling,
+  getEffectiveFirearmStats,
   isFirearm,
   type DifficultyScale,
   type EnemyKind,
   type EnemyState,
   type FirearmId,
+  type GlobalSkillBranch,
   type ObjectiveState,
+  type PlayerSkillState,
   type PlayerState,
   type RoomPhase,
   type RoomState,
@@ -61,6 +65,10 @@ export interface HudSnapshot {
   victoryTriggeredBy: string | null;
   hp: number;
   maxHp: number;
+  xp: number;
+  level: number;
+  skillPoints: number;
+  skills: PlayerSkillState;
   stamina: number;
   maxStamina: number;
   staminaExhausted: boolean;
@@ -84,6 +92,7 @@ export interface HudSnapshot {
   lifetimeStats: LifetimeStats;
   fps: number;
   shopOpen: boolean;
+  skillsOpen: boolean;
   optionsOpen: boolean;
   showControlsHelp: boolean;
   contextHint: string | null;
@@ -127,6 +136,10 @@ export class SessionController {
     victoryTriggeredBy: null,
     hp: MAX_PLAYER_HP,
     maxHp: MAX_PLAYER_HP,
+    xp: 0,
+    level: 1,
+    skillPoints: 0,
+    skills: createInitialSkillState(),
     stamina: MAX_STAMINA,
     maxStamina: MAX_STAMINA,
     staminaExhausted: false,
@@ -150,8 +163,9 @@ export class SessionController {
     lifetimeStats: loadLifetimeStats(),
     fps: 0,
     shopOpen: false,
+    skillsOpen: false,
     optionsOpen: false,
-    showControlsHelp: true,
+    showControlsHelp: false,
     contextHint: null,
     toastMessage: null,
   };
@@ -217,6 +231,7 @@ export class SessionController {
           !this.state.isAlive ||
           this.state.phase !== 'playing' ||
           this.state.shopOpen ||
+          this.state.skillsOpen ||
           this.state.optionsOpen
         ) {
           return;
@@ -279,6 +294,7 @@ export class SessionController {
       onDisconnect: () => {
         this.engine.setActive(false);
         this.engine.setStaminaBoostActive(false);
+        this.engine.setMobilityLevel(0);
         this.engine.setWeaponVisualState('melee', false);
         this.engine.clearRemotePlayers();
         this.engine.clearEnemies();
@@ -305,6 +321,11 @@ export class SessionController {
           victoryElapsedMs: 0,
           victoryTriggeredBy: null,
           hp: MAX_PLAYER_HP,
+          maxHp: MAX_PLAYER_HP,
+          xp: 0,
+          level: 1,
+          skillPoints: 0,
+          skills: createInitialSkillState(),
           stamina: MAX_STAMINA,
           staminaExhausted: false,
           credits: 0,
@@ -321,6 +342,7 @@ export class SessionController {
           hitmarker: 'none',
           pointerLocked: false,
           shopOpen: false,
+          skillsOpen: false,
         });
       },
       onRoomStateUpdated: (room) => {
@@ -374,6 +396,24 @@ export class SessionController {
         );
         const hpChanged =
           localSync !== undefined && localSync.hp !== this.state.hp;
+        const maxHpChanged =
+          localSync !== undefined && localSync.maxHp !== this.state.maxHp;
+        const xpChanged =
+          localSync !== undefined && localSync.xp !== this.state.xp;
+        const levelChanged =
+          localSync !== undefined && localSync.level !== this.state.level;
+        const skillPointsChanged =
+          localSync !== undefined &&
+          localSync.skillPoints !== this.state.skillPoints;
+        const skillsChanged =
+          localSync !== undefined &&
+          (localSync.skills.global.vitality !== this.state.skills.global.vitality ||
+            localSync.skills.global.mobility !== this.state.skills.global.mobility ||
+            localSync.skills.global.tactics !== this.state.skills.global.tactics ||
+            localSync.skills.weaponLevels.melee !== this.state.skills.weaponLevels.melee ||
+            localSync.skills.weaponLevels.pistol !== this.state.skills.weaponLevels.pistol ||
+            localSync.skills.weaponLevels.shotgun !== this.state.skills.weaponLevels.shotgun ||
+            localSync.skills.weaponLevels.smg !== this.state.skills.weaponLevels.smg);
         const creditsChanged =
           localSync !== undefined && localSync.credits !== this.state.credits;
         const medkitsChanged =
@@ -413,6 +453,7 @@ export class SessionController {
 
         if (localSync !== undefined) {
           this.engine.setStaminaBoostActive(nextStaminaBoostMs > 0);
+          this.engine.setMobilityLevel(localSync.skills.global.mobility);
           this.engine.setWeaponVisualState(
             localSync.equippedWeapon,
             localSync.isReloading
@@ -431,6 +472,11 @@ export class SessionController {
           enemyCountChanged ||
           objectivesChanged ||
           hpChanged ||
+          maxHpChanged ||
+          xpChanged ||
+          levelChanged ||
+          skillPointsChanged ||
+          skillsChanged ||
           creditsChanged ||
           medkitsChanged ||
           meleeUpgradeChanged ||
@@ -446,6 +492,20 @@ export class SessionController {
             ...(enemyCountChanged ? { enemyCount: event.enemies.length } : {}),
             ...(objectivesChanged ? { objectives: event.objectives } : {}),
             ...(hpChanged && localSync ? { hp: localSync.hp } : {}),
+            ...(maxHpChanged && localSync ? { maxHp: localSync.maxHp } : {}),
+            ...(xpChanged && localSync ? { xp: localSync.xp } : {}),
+            ...(levelChanged && localSync ? { level: localSync.level } : {}),
+            ...(skillPointsChanged && localSync
+              ? { skillPoints: localSync.skillPoints }
+              : {}),
+            ...(skillsChanged && localSync
+              ? {
+                  skills: {
+                    global: { ...localSync.skills.global },
+                    weaponLevels: { ...localSync.skills.weaponLevels },
+                  },
+                }
+              : {}),
             ...(creditsChanged && localSync ? { credits: localSync.credits } : {}),
             ...(medkitsChanged && localSync ? { medkits: localSync.medkits } : {}),
             ...(meleeUpgradeChanged && localSync
@@ -711,6 +771,9 @@ export class SessionController {
         this.syncObjectivesState(event.objectives, true);
         this.sound.playTeamWipe();
         this.engine.setStaminaBoostActive(false);
+        this.engine.setMobilityLevel(
+          localPlayer?.skills.global.mobility ?? this.state.skills.global.mobility
+        );
         this.engine.setWeaponVisualState(
           localPlayer?.equippedWeapon ?? this.state.equippedWeapon,
           false
@@ -727,6 +790,16 @@ export class SessionController {
           difficultyScale: event.difficultyScale,
           portalUnlocked: event.portalUnlocked,
           hp: localPlayer?.hp ?? MAX_PLAYER_HP,
+          maxHp: localPlayer?.maxHp ?? this.state.maxHp,
+          xp: localPlayer?.xp ?? this.state.xp,
+          level: localPlayer?.level ?? this.state.level,
+          skillPoints: localPlayer?.skillPoints ?? this.state.skillPoints,
+          skills: localPlayer
+            ? {
+                global: { ...localPlayer.skills.global },
+                weaponLevels: { ...localPlayer.skills.weaponLevels },
+              }
+            : this.state.skills,
           credits: localPlayer?.stats.credits ?? this.state.credits,
           medkits: localPlayer?.inventory.medkits ?? this.state.medkits,
           meleeUpgradeLevel:
@@ -754,6 +827,7 @@ export class SessionController {
       onRunCompleted: (event) => {
         this.engine.setActive(false);
         this.engine.setStaminaBoostActive(false);
+        this.engine.setMobilityLevel(0);
         this.engine.setWeaponVisualState('melee', false);
         this.sound.playVictory();
         const localPlayer = event.players.find(
@@ -777,6 +851,7 @@ export class SessionController {
           staminaBoostRemainingMs: 0,
           lifetimeStats,
           shopOpen: false,
+          skillsOpen: false,
           pointerLocked: false,
         });
       },
@@ -789,6 +864,37 @@ export class SessionController {
         } else {
           this.sound.playShopError();
           this.showToast(event.reason ?? 'No se pudo completar la compra');
+        }
+      },
+      onPlayerLeveledUp: (event) => {
+        if (event.playerId === this.state.localPlayerId) {
+          this.sound.playLevelUp();
+          this.updateState({
+            level: event.level,
+            skillPoints: event.skillPoints,
+          });
+          this.showToast(
+            `¡Nivel ${event.level}! +1 Punto de Habilidad (pulsa K)`
+          );
+        }
+      },
+      onSkillUpgradeResult: (event) => {
+        if (event.ok) {
+          this.sound.playShopBuy();
+          const labels: Record<string, string> = {
+            vitality: 'Vitalidad',
+            mobility: 'Parkour / Stamina',
+            tactics: 'Táctica / Economía',
+            melee: 'Melee',
+            pistol: 'Pistola',
+            shotgun: 'Escopeta',
+            smg: 'SMG',
+          };
+          const label = labels[event.id] ?? event.id;
+          this.showToast(`Mejorado: ${label}`);
+        } else {
+          this.sound.playShopError();
+          this.showToast(event.reason ?? 'No se pudo aplicar la mejora');
         }
       },
       onSceneChanged: (event) => {
@@ -819,6 +925,9 @@ export class SessionController {
         this.engine.setStaminaBoostActive(
           (localPlayer?.staminaBoostRemainingMs ?? 0) > 0
         );
+        this.engine.setMobilityLevel(
+          localPlayer?.skills.global.mobility ?? 0
+        );
         this.engine.setWeaponVisualState(
           localPlayer?.equippedWeapon ?? this.state.equippedWeapon,
           false
@@ -840,6 +949,16 @@ export class SessionController {
           victoryTriggeredBy: null,
           kickReadyAt: 0,
           hp: localPlayer?.hp ?? MAX_PLAYER_HP,
+          maxHp: localPlayer?.maxHp ?? MAX_PLAYER_HP,
+          xp: localPlayer?.xp ?? 0,
+          level: localPlayer?.level ?? 1,
+          skillPoints: localPlayer?.skillPoints ?? 0,
+          skills: localPlayer
+            ? {
+                global: { ...localPlayer.skills.global },
+                weaponLevels: { ...localPlayer.skills.weaponLevels },
+              }
+            : createInitialSkillState(),
           credits: localPlayer?.stats.credits ?? this.state.credits,
           medkits: localPlayer?.inventory.medkits ?? 0,
           meleeUpgradeLevel: localPlayer?.meleeUpgradeLevel ?? 0,
@@ -910,6 +1029,7 @@ export class SessionController {
     this.syncObjectivesState(ack.room.objectives, true);
     this.engine.setActive(ack.room.phase === 'playing');
     this.engine.setStaminaBoostActive((me?.staminaBoostRemainingMs ?? 0) > 0);
+    this.engine.setMobilityLevel(me?.skills.global.mobility ?? 0);
     this.engine.setWeaponVisualState(
       me?.equippedWeapon ?? 'melee',
       me?.isReloading ?? false
@@ -934,6 +1054,16 @@ export class SessionController {
       victoryElapsedMs: ack.room.elapsedMs ?? 0,
       victoryTriggeredBy: null,
       hp: me?.hp ?? MAX_PLAYER_HP,
+      maxHp: me?.maxHp ?? MAX_PLAYER_HP,
+      xp: me?.xp ?? 0,
+      level: me?.level ?? 1,
+      skillPoints: me?.skillPoints ?? 0,
+      skills: me
+        ? {
+            global: { ...me.skills.global },
+            weaponLevels: { ...me.skills.weaponLevels },
+          }
+        : createInitialSkillState(),
       credits: me?.stats.credits ?? 0,
       medkits: me?.inventory.medkits ?? 0,
       meleeUpgradeLevel: me?.meleeUpgradeLevel ?? 0,
@@ -951,6 +1081,7 @@ export class SessionController {
       staminaBoostRemainingMs: me?.staminaBoostRemainingMs ?? 0,
       isAlive: me?.isAlive ?? true,
       shopOpen: false,
+      skillsOpen: false,
       pointerLocked: false,
     });
 
@@ -989,6 +1120,7 @@ export class SessionController {
     this.socketClient.sendLeaveRoom();
     this.engine.setActive(false);
     this.engine.setStaminaBoostActive(false);
+    this.engine.setMobilityLevel(0);
     this.engine.setWeaponVisualState('melee', false);
     this.engine.clearRemotePlayers();
     this.engine.clearEnemies();
@@ -1013,6 +1145,11 @@ export class SessionController {
       victoryElapsedMs: 0,
       victoryTriggeredBy: null,
       hp: MAX_PLAYER_HP,
+      maxHp: MAX_PLAYER_HP,
+      xp: 0,
+      level: 1,
+      skillPoints: 0,
+      skills: createInitialSkillState(),
       stamina: MAX_STAMINA,
       staminaExhausted: false,
       credits: 0,
@@ -1030,6 +1167,7 @@ export class SessionController {
       kickReadyAt: 0,
       pointerLocked: false,
       shopOpen: false,
+      skillsOpen: false,
       toastMessage: null,
     });
   }
@@ -1052,6 +1190,16 @@ export class SessionController {
   buyShopItem(itemId: ShopItemId): void {
     this.sound.unlock();
     this.socketClient.sendBuyShopItem(itemId);
+  }
+
+  upgradeGlobalSkill(branch: GlobalSkillBranch): void {
+    this.sound.unlock();
+    this.socketClient.sendUpgradeGlobalSkill(branch);
+  }
+
+  upgradeWeapon(weaponId: WeaponId): void {
+    this.sound.unlock();
+    this.socketClient.sendUpgradeWeapon(weaponId);
   }
 
   useMedkit(): void {
@@ -1105,7 +1253,10 @@ export class SessionController {
     }
 
     const weaponId: FirearmId = this.state.equippedWeapon;
-    const stats = WEAPON_STATS[weaponId];
+    const stats = getEffectiveFirearmStats(
+      weaponId,
+      this.state.skills.weaponLevels[weaponId]
+    );
     const ammo = this.state.weaponAmmo[weaponId];
     if (ammo.inMag >= stats.magSize || ammo.reserve <= 0) {
       return;
@@ -1143,16 +1294,26 @@ export class SessionController {
     if (open) {
       if (!this.state.inRoom || this.state.phase === 'victory') return;
       this.engine.unlockPointer();
-      this.updateState({ shopOpen: true, optionsOpen: false });
+      this.updateState({ shopOpen: true, skillsOpen: false, optionsOpen: false });
     } else {
       this.updateState({ shopOpen: false });
+    }
+  }
+
+  setSkillsOpen(open: boolean): void {
+    if (open) {
+      if (!this.state.inRoom || this.state.phase === 'victory') return;
+      this.engine.unlockPointer();
+      this.updateState({ skillsOpen: true, shopOpen: false, optionsOpen: false });
+    } else {
+      this.updateState({ skillsOpen: false });
     }
   }
 
   setOptionsOpen(open: boolean): void {
     if (open) {
       this.engine.unlockPointer();
-      this.updateState({ optionsOpen: true, shopOpen: false });
+      this.updateState({ optionsOpen: true, shopOpen: false, skillsOpen: false });
     } else {
       this.updateState({ optionsOpen: false });
     }
@@ -1182,6 +1343,7 @@ export class SessionController {
     if (room.phase === 'lobby') {
       this.engine.setActive(false);
       this.engine.setStaminaBoostActive(false);
+      this.engine.setMobilityLevel(me?.skills.global.mobility ?? 0);
       this.engine.setWeaponVisualState('melee', false);
       this.engine.clearEnemies();
       this.engine.clearPickups();
@@ -1210,6 +1372,16 @@ export class SessionController {
         victoryElapsedMs: 0,
         victoryTriggeredBy: null,
         hp: me?.hp ?? MAX_PLAYER_HP,
+        maxHp: me?.maxHp ?? MAX_PLAYER_HP,
+        xp: me?.xp ?? 0,
+        level: me?.level ?? 1,
+        skillPoints: me?.skillPoints ?? 0,
+        skills: me
+          ? {
+              global: { ...me.skills.global },
+              weaponLevels: { ...me.skills.weaponLevels },
+            }
+          : createInitialSkillState(),
         credits: me?.stats.credits ?? 0,
         medkits: me?.inventory.medkits ?? 0,
         meleeUpgradeLevel: me?.meleeUpgradeLevel ?? 0,
@@ -1237,6 +1409,7 @@ export class SessionController {
       this.engine.setWeaponVisualState('melee', false);
     } else if (me) {
       this.engine.setStaminaBoostActive(me.staminaBoostRemainingMs > 0);
+      this.engine.setMobilityLevel(me.skills.global.mobility);
       this.engine.setWeaponVisualState(me.equippedWeapon, me.isReloading);
     }
     if (this.state.localPlayerId) {
@@ -1254,6 +1427,14 @@ export class SessionController {
       ...(me
         ? {
             hp: me.hp,
+            maxHp: me.maxHp,
+            xp: me.xp,
+            level: me.level,
+            skillPoints: me.skillPoints,
+            skills: {
+              global: { ...me.skills.global },
+              weaponLevels: { ...me.skills.weaponLevels },
+            },
             credits: me.stats.credits,
             medkits: me.inventory.medkits,
             meleeUpgradeLevel: me.meleeUpgradeLevel,
@@ -1270,7 +1451,9 @@ export class SessionController {
             isAlive: me.isAlive,
           }
         : {}),
-      ...(room.phase === 'victory' ? { pointerLocked: false, shopOpen: false } : {}),
+      ...(room.phase === 'victory'
+        ? { pointerLocked: false, shopOpen: false, skillsOpen: false }
+        : {}),
     });
   }
 
@@ -1302,6 +1485,9 @@ export class SessionController {
     this.engine.setStaminaBoostActive(
       (localPlayer?.staminaBoostRemainingMs ?? 0) > 0
     );
+    this.engine.setMobilityLevel(
+      localPlayer?.skills.global.mobility ?? 0
+    );
     this.engine.setWeaponVisualState(
       localPlayer?.equippedWeapon ?? 'melee',
       localPlayer?.isReloading ?? false
@@ -1325,6 +1511,16 @@ export class SessionController {
       victoryTriggeredBy: null,
       kickReadyAt: 0,
       hp: localPlayer?.hp ?? MAX_PLAYER_HP,
+      maxHp: localPlayer?.maxHp ?? MAX_PLAYER_HP,
+      xp: localPlayer?.xp ?? 0,
+      level: localPlayer?.level ?? 1,
+      skillPoints: localPlayer?.skillPoints ?? 0,
+      skills: localPlayer
+        ? {
+            global: { ...localPlayer.skills.global },
+            weaponLevels: { ...localPlayer.skills.weaponLevels },
+          }
+        : createInitialSkillState(),
       credits: localPlayer?.stats.credits ?? 0,
       medkits: localPlayer?.inventory.medkits ?? 0,
       meleeUpgradeLevel: localPlayer?.meleeUpgradeLevel ?? 0,
@@ -1342,6 +1538,7 @@ export class SessionController {
       staminaBoostRemainingMs: localPlayer?.staminaBoostRemainingMs ?? 0,
       isAlive: localPlayer?.isAlive ?? true,
       shopOpen: false,
+      skillsOpen: false,
     });
 
     if (!room.portalUnlocked && room.enemies.length > 0) {
@@ -1371,8 +1568,8 @@ export class SessionController {
     }
 
     if (event.code === 'Escape') {
-      if (this.state.shopOpen || this.state.optionsOpen) {
-        this.updateState({ shopOpen: false, optionsOpen: false });
+      if (this.state.shopOpen || this.state.skillsOpen || this.state.optionsOpen) {
+        this.updateState({ shopOpen: false, skillsOpen: false, optionsOpen: false });
       }
       return;
     }
@@ -1392,12 +1589,23 @@ export class SessionController {
       return;
     }
 
+    if (event.code === 'KeyK') {
+      if (
+        this.state.inRoom &&
+        (this.state.phase === 'lobby' || this.state.phase === 'playing')
+      ) {
+        this.setSkillsOpen(!this.state.skillsOpen);
+      }
+      return;
+    }
+
     if (event.code === 'KeyQ') {
       if (
         this.state.inRoom &&
         this.state.phase === 'playing' &&
         this.state.isAlive &&
         !this.state.shopOpen &&
+        !this.state.skillsOpen &&
         !this.state.optionsOpen
       ) {
         this.useMedkit();
@@ -1410,6 +1618,7 @@ export class SessionController {
       this.state.phase === 'playing' &&
       this.state.isAlive &&
       !this.state.shopOpen &&
+      !this.state.skillsOpen &&
       !this.state.optionsOpen
     ) {
       if (event.code === 'Digit1') {

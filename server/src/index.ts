@@ -73,6 +73,12 @@ const roomManager = new RoomManager({
     );
     io.to(roomCode).emit('run_completed', event);
   },
+  onPlayerLeveledUp: (roomCode, event) => {
+    console.log(
+      `[Sala ${roomCode}] Jugador ${event.playerId} subió a nivel ${event.level} (pts: ${event.skillPoints})`
+    );
+    io.to(roomCode).emit('player_leveled_up', event);
+  },
 });
 
 app.get('/health', (_req, res) => {
@@ -232,6 +238,32 @@ io.on('connection', (socket) => {
       io.to(result.roomCode).emit('enemy_hit', hit);
     }
     io.to(result.roomCode).emit('world_tick', result.worldTick);
+  });
+
+  socket.on('upgrade_global_skill', (payload) => {
+    const result = roomManager.upgradeGlobalSkill(socket.id, payload?.branch);
+    if (!result) return;
+
+    socket.emit('skill_upgrade_result', result.event);
+    if (result.event.ok && result.roomState) {
+      console.log(
+        `[Sala ${result.roomCode}] Habilidad global mejorada: ${socket.id} -> ${result.event.id}`
+      );
+      io.to(result.roomCode).emit('room_state_updated', result.roomState);
+    }
+  });
+
+  socket.on('upgrade_weapon', (payload) => {
+    const result = roomManager.upgradeWeapon(socket.id, payload?.weaponId);
+    if (!result) return;
+
+    socket.emit('skill_upgrade_result', result.event);
+    if (result.event.ok && result.roomState) {
+      console.log(
+        `[Sala ${result.roomCode}] Arma mejorada: ${socket.id} -> ${result.event.id}`
+      );
+      io.to(result.roomCode).emit('room_state_updated', result.roomState);
+    }
   });
 
   socket.on('disconnect', () => {

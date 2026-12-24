@@ -1,5 +1,6 @@
 import {
   MAX_STAMINA,
+  MOBILITY_STEP,
   PLAYER_HEIGHT,
   PLAYER_RADIUS,
   STAMINA_MIN_RESUME,
@@ -37,6 +38,7 @@ export interface MoveInput {
   slide: boolean;
   yaw: number;
   staminaBoostActive?: boolean;
+  mobilityLevel?: number;
 }
 
 export interface PhysicsStepEvents {
@@ -105,13 +107,18 @@ export function consumeBodyStamina(body: PlayerBodyState, amount: number): boole
   return true;
 }
 
-function tickStaminaRegen(body: PlayerBodyState, dt: number, boostActive = false): void {
+function tickStaminaRegen(
+  body: PlayerBodyState,
+  dt: number,
+  boostActive = false,
+  regenMult = 1
+): void {
   if (body.regenDelayTimer > 0) {
     body.regenDelayTimer = Math.max(0, body.regenDelayTimer - dt);
     return;
   }
   if (body.stamina < MAX_STAMINA) {
-    const regenRate = STAMINA_REGEN_PER_SEC * (boostActive ? 1.5 : 1);
+    const regenRate = STAMINA_REGEN_PER_SEC * (boostActive ? 1.5 : 1) * regenMult;
     body.stamina = Math.min(MAX_STAMINA, body.stamina + regenRate * dt);
     if (body.staminaExhausted && body.stamina >= STAMINA_MIN_RESUME) {
       body.staminaExhausted = false;
@@ -351,9 +358,12 @@ export function stepPlayerPhysics(
     nearClimbableLedge: false,
   };
   const clampedDt = Math.min(Math.max(dt, 0), MAX_DT);
+  const mobilityLevel = Math.max(0, input.mobilityLevel ?? 0);
+  const drainMult = Math.max(0.5, 1 - mobilityLevel * MOBILITY_STEP);
+  const regenMult = 1 + mobilityLevel * MOBILITY_STEP;
 
   if (body.mantleTarget) {
-    tickStaminaRegen(body, clampedDt, Boolean(input.staminaBoostActive));
+    tickStaminaRegen(body, clampedDt, Boolean(input.staminaBoostActive), regenMult);
     const interpRate = body.isVaulting ? 26 : 14;
     const alpha = 1 - Math.exp(-interpRate * clampedDt);
     body.position.x += (body.mantleTarget.x - body.position.x) * alpha;
@@ -394,16 +404,17 @@ export function stepPlayerPhysics(
   }
 
   // Vault: Shift + Espacio avanzando hacia un obstáculo bajo (<= 1.25m)
+  const effectiveVaultCost = STAMINA_VAULT_COST * drainMult;
   if (
     input.sprint &&
     input.jump &&
     input.forward > 0 &&
     body.slideTimer <= 0 &&
     !body.staminaExhausted &&
-    body.stamina >= STAMINA_VAULT_COST
+    body.stamina >= effectiveVaultCost
   ) {
     const vaultTarget = tryFindVaultTarget(body.position, forwardX, forwardZ, blocks);
-    if (vaultTarget && consumeBodyStamina(body, STAMINA_VAULT_COST)) {
+    if (vaultTarget && consumeBodyStamina(body, effectiveVaultCost)) {
       body.mantleTarget = vaultTarget;
       body.isVaulting = true;
       body.vaultDirX = forwardX;
@@ -417,15 +428,16 @@ export function stepPlayerPhysics(
 
   // Activar Slide (C / Ctrl) avanzando en el suelo
   let spentStaminaThisStep = false;
+  const effectiveSlideCost = STAMINA_SLIDE_COST * drainMult;
   if (
     input.slide &&
     body.grounded &&
     input.forward > 0 &&
     body.slideTimer <= 0 &&
     !body.staminaExhausted &&
-    body.stamina >= STAMINA_SLIDE_COST
+    body.stamina >= effectiveSlideCost
   ) {
-    if (consumeBodyStamina(body, STAMINA_SLIDE_COST)) {
+    if (consumeBodyStamina(body, effectiveSlideCost)) {
       body.slideTimer = SLIDE_DURATION;
       body.slideDirX = forwardX;
       body.slideDirZ = forwardZ;
@@ -465,7 +477,7 @@ export function stepPlayerPhysics(
       body.grounded;
 
     if (canDrainSprint) {
-      const drainScale = input.staminaBoostActive ? 0.65 : 1;
+      const drainScale = (input.staminaBoostActive ? 0.65 : 1) * drainMult;
       body.stamina = Math.max(
         0,
         body.stamina - STAMINA_SPRINT_COST_PER_SEC * drainScale * clampedDt
@@ -498,7 +510,7 @@ export function stepPlayerPhysics(
   }
 
   if (!spentStaminaThisStep) {
-    tickStaminaRegen(body, clampedDt, Boolean(input.staminaBoostActive));
+    tickStaminaRegen(body, clampedDt, Boolean(input.staminaBoostActive), regenMult);
   }
 
   if (input.jump && body.grounded) {

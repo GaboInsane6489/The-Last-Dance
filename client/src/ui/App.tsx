@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   LEVELS,
   MAX_PLAYERS_PER_ROOM,
-  PLAYER_KICK_COOLDOWN_MS,
   PLAYER_RESPAWN_MS,
   SHOP_MEDKIT_MAX,
+  getXpToNextLevel,
   isFirearm,
   type SceneId,
   type WeaponId,
@@ -12,6 +12,7 @@ import {
 import { SessionController, type HudSnapshot } from '../game/sessionController.js';
 import { OptionsModal } from './OptionsModal.js';
 import { ShopModal } from './ShopModal.js';
+import { SkillsModal } from './SkillsModal.js';
 
 const LEVEL_LIST = Object.values(LEVELS);
 
@@ -142,10 +143,10 @@ export function App() {
     ? Math.max(0, Math.min(100, (hud.stamina / hud.maxStamina) * 100))
     : 100;
 
-  const kickReadyPct =
-    kickRemainingMs <= 0
-      ? 100
-      : Math.max(0, Math.min(100, (1 - kickRemainingMs / PLAYER_KICK_COOLDOWN_MS) * 100));
+  const xpTarget = hud ? getXpToNextLevel(hud.level) : 100;
+  const xpPct = hud
+    ? Math.max(0, Math.min(100, (hud.xp / Math.max(1, xpTarget)) * 100))
+    : 0;
 
   return (
     <div className="relative w-screen h-screen overflow-hidden">
@@ -162,7 +163,7 @@ export function App() {
             <div>
               <div className="flex items-center justify-between">
                 <h1 className="text-xl font-bold tracking-tight text-white">
-                  The Last Dance — Hito 15
+                  The Last Dance — Hito 16
                 </h1>
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
@@ -243,7 +244,7 @@ export function App() {
 
             <div className="text-xs text-zinc-400 border-t border-zinc-800 pt-3 space-y-1">
               <p>WASD mover · Shift correr · C / Ctrl deslizar · Shift+Espacio vault</p>
-              <p>Clic Izq / F golpe · Clic Der / E patada · Q botiquín · B tienda · O opciones</p>
+              <p>Clic Izq / F golpe · Clic Der / E patada · Q botiquín · B tienda · K habilidades · O opciones</p>
             </div>
           </form>
         </div>
@@ -269,6 +270,13 @@ export function App() {
                   className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 cursor-pointer"
                 >
                   Tienda (B)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => controllerRef.current?.setSkillsOpen(true)}
+                  className="rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25 cursor-pointer"
+                >
+                  Habilidades (K)
                 </button>
                 <button
                   type="button"
@@ -435,221 +443,188 @@ export function App() {
             }}
           />
 
-          {/* HUD superior derecho: FPS, Créditos, Buffs y botón de sonido */}
-          <div className="fixed top-4 right-4 z-20 flex flex-col items-end gap-2">
-            <div className="flex items-center gap-2">
+          {/* Top-right (discreet): compact teammate list + slim shortcut bar + optional FPS */}
+          <div className="fixed top-3.5 right-3.5 z-20 flex flex-col items-end gap-1.5">
+            <div className="flex items-center gap-1.5">
               {hud.settings.showFps && (
-                <div className="pointer-events-none rounded-lg border border-zinc-700/80 bg-zinc-950/80 px-2.5 py-1.5 font-mono text-xs font-semibold text-emerald-300 backdrop-blur-sm">
+                <div className="pointer-events-none rounded-md border border-zinc-700/70 bg-zinc-950/75 px-2 py-1 font-mono text-[11px] font-semibold text-emerald-300 backdrop-blur-sm">
                   {hud.fps} FPS
                 </div>
               )}
-              <div className="pointer-events-none rounded-lg border border-amber-400/40 bg-zinc-950/80 px-3 py-1.5 text-xs font-mono font-bold text-amber-300 backdrop-blur-sm">
-                {hud.credits} ₡
+              <div className="flex items-center gap-1 rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2 py-1 text-[11px] text-zinc-300 backdrop-blur-sm">
+                <button
+                  type="button"
+                  onClick={() => controllerRef.current?.setShopOpen(true)}
+                  className="rounded px-1.5 py-0.5 hover:bg-zinc-800/90 hover:text-amber-200 transition cursor-pointer"
+                >
+                  <span className="font-mono font-semibold text-amber-300">[B]</span> Tienda
+                </button>
+                <span className="text-zinc-700">·</span>
+                <button
+                  type="button"
+                  onClick={() => controllerRef.current?.setSkillsOpen(true)}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-zinc-800/90 hover:text-sky-200 transition cursor-pointer"
+                >
+                  <span className="font-mono font-semibold text-sky-300">[K]</span> Habilidades
+                  {hud.skillPoints > 0 && (
+                    <span className="rounded-full bg-sky-400 px-1.5 py-0.2 font-mono text-[10px] font-bold text-zinc-950 animate-pulse">
+                      +{hud.skillPoints}
+                    </span>
+                  )}
+                </button>
+                <span className="text-zinc-700">·</span>
+                <button
+                  type="button"
+                  onClick={() => controllerRef.current?.setOptionsOpen(true)}
+                  className="rounded px-1.5 py-0.5 hover:bg-zinc-800/90 hover:text-white transition cursor-pointer"
+                >
+                  <span className="font-mono font-semibold text-zinc-200">[O]</span> Opciones
+                </button>
+                <span className="text-zinc-700">·</span>
+                <button
+                  type="button"
+                  onClick={() => controllerRef.current?.toggleControlsHelp()}
+                  className="rounded px-1.5 py-0.5 hover:bg-zinc-800/90 hover:text-white transition cursor-pointer"
+                >
+                  <span className="font-mono font-semibold text-zinc-200">[H]</span> Ayuda
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => controllerRef.current?.toggleMute()}
-                className="rounded-lg border border-zinc-700/80 bg-zinc-950/75 px-3 py-1.5 text-xs font-medium text-zinc-200 backdrop-blur-sm hover:bg-zinc-900 cursor-pointer"
-              >
-                {hud.muted ? 'Sonido: OFF' : 'Sonido: ON'}
-              </button>
-            </div>
-            {hud.damageBoostRemainingMs > 0 && hud.phase === 'playing' && (
-              <div className="pointer-events-none rounded-full border border-amber-400/60 bg-amber-500/20 px-3 py-1 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-sm">
-                Buff de Daño +25% · {Math.ceil(hud.damageBoostRemainingMs / 1000)}s
-              </div>
-            )}
-            {hud.staminaBoostRemainingMs > 0 && hud.phase === 'playing' && (
-              <div className="pointer-events-none rounded-full border border-sky-400/60 bg-sky-500/20 px-3 py-1 text-xs font-semibold text-sky-200 shadow-lg backdrop-blur-sm">
-                Adrenalina · {Math.ceil(hud.staminaBoostRemainingMs / 1000)}s
-              </div>
-            )}
-          </div>
-
-          {/* Panel superior izquierdo: Sala, Objetivo y Jugadores */}
-          <div className="pointer-events-none fixed top-4 left-4 z-10 flex flex-col gap-2 max-w-sm">
-            <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/75 px-4 py-2.5 backdrop-blur-sm">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-                <span className="font-mono font-semibold text-emerald-400">
-                  SALA: {hud.roomCode}
-                </span>
-                <span>·</span>
-                <span>
-                  {hud.players.length}/{MAX_PLAYERS_PER_ROOM} jugadores
-                </span>
-                <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
-                  {hud.difficultyScale.label}
-                </span>
-              </div>
-              <div className="text-sm font-semibold text-white mt-0.5">
-                {hud.sceneName}
-              </div>
-              {hud.objectives.length > 0 && (
-                <ul className="mt-1.5 space-y-1">
-                  {hud.objectives.map((obj) => {
-                    const holdPct = Math.round((obj.holdRatio ?? 0) * 100);
-                    return (
-                      <li key={obj.id} className="text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="flex items-center gap-1.5 min-w-0">
-                            <span
-                              className={`font-mono font-bold shrink-0 ${
-                                obj.completed ? 'text-emerald-400' : 'text-amber-300'
-                              }`}
-                            >
-                              {obj.completed ? '[✓]' : '[ ]'}
-                            </span>
-                            <span
-                              className={`truncate ${
-                                obj.completed
-                                  ? 'text-emerald-300/80 line-through'
-                                  : 'text-zinc-200'
-                              }`}
-                            >
-                              {obj.label}
-                            </span>
-                          </span>
-                          <span
-                            className={`font-mono text-[11px] shrink-0 ${
-                              obj.completed
-                                ? 'text-emerald-400'
-                                : obj.isBeingHeld
-                                  ? 'text-emerald-300'
-                                  : 'text-amber-300'
-                            }`}
-                          >
-                            {obj.type === 'hold_zone'
-                              ? `${holdPct}%`
-                              : `(${obj.progress}/${obj.target})`}
-                          </span>
-                        </div>
-                        {obj.type === 'hold_zone' && !obj.completed && (
-                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-                            <div
-                              className={`h-full transition-all duration-100 ${
-                                obj.isBeingHeld ? 'bg-emerald-400' : 'bg-sky-400'
-                              }`}
-                              style={{ width: `${holdPct}%` }}
-                            />
-                          </div>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              {hud.portalUnlocked && (
-                <div className="text-xs font-semibold mt-1.5 text-emerald-400">
-                  {LEVELS[hud.sceneId].trigger.targetScene === null
-                    ? '¡Extracción abierta! Alcancen el punto de extracción'
-                    : '¡Portal abierto! Avancen al siguiente escenario'}
-                </div>
-              )}
             </div>
 
-            <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 px-3.5 py-2 backdrop-blur-sm">
-              <ul className="space-y-1">
+            {hud.players.length > 0 && (
+              <div className="pointer-events-none flex flex-wrap justify-end gap-1.5">
                 {hud.players.map((p) => (
-                  <li
+                  <span
                     key={p.id}
-                    className="flex items-center justify-between gap-3 text-xs text-zinc-200"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800/75 bg-zinc-950/70 px-2 py-0.5 text-[11px] text-zinc-200 backdrop-blur-sm"
                   >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="h-2.5 w-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: p.color }}
-                      />
-                      <span className="truncate">
-                        {p.name}
-                        {p.id === hud.localPlayerId ? ' (Tú)' : ''}
-                      </span>
+                    <span
+                      className="h-2 w-2 rounded-full shrink-0"
+                      style={{ backgroundColor: p.color }}
+                    />
+                    <span className="truncate max-w-[90px]">
+                      {p.name}
+                      {p.id === hud.localPlayerId ? ' (Tú)' : ''}
                     </span>
                     <span
-                      className={`font-mono text-[11px] ${
-                        p.isAlive ? 'text-zinc-400' : 'text-rose-400'
+                      className={`font-mono text-[10px] ${
+                        p.isAlive ? 'text-zinc-400' : 'text-rose-400 font-semibold'
                       }`}
                     >
-                      {p.isAlive ? `${p.hp} HP` : 'CAÍDO'}
+                      {p.isAlive ? `${p.hp}` : 'CAÍDO'}
                     </span>
-                  </li>
+                  </span>
                 ))}
-              </ul>
-            </div>
+              </div>
+            )}
           </div>
 
-          {/* Barra de vida + Botiquín portátil + Cooldown de Patada (inferior izquierda) */}
-          <div className="pointer-events-none fixed bottom-5 left-5 z-10 flex flex-col gap-2 w-64">
-            <div className="flex items-center justify-between rounded-xl border border-zinc-800/80 bg-zinc-950/80 px-4 py-2 text-xs backdrop-blur-sm">
-              <span className="font-semibold text-zinc-200">
-                <span className="font-mono text-emerald-400">Q</span> · Botiquín:{' '}
-                <span className="font-mono font-bold text-white">
-                  {hud.medkits}/{SHOP_MEDKIT_MAX}
-                </span>
+          {/* Top-left (compact): room/difficulty pill + active objectives (max 3 tight rows) */}
+          <div className="pointer-events-none fixed top-3.5 left-3.5 z-10 flex flex-col gap-1.5 max-w-xs">
+            <div className="inline-flex items-center gap-1.5 self-start rounded-full border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-0.5 text-[11px] text-zinc-300 backdrop-blur-sm">
+              <span className="font-mono font-semibold text-emerald-400">
+                {hud.roomCode}
               </span>
-              {hud.meleeUpgradeLevel > 0 && (
-                <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
-                  Melee +{hud.meleeUpgradeLevel * 10}%
-                </span>
-              )}
+              <span className="text-zinc-600">·</span>
+              <span className="font-medium text-amber-200">
+                {hud.difficultyScale.label}
+              </span>
+              <span className="text-zinc-600">·</span>
+              <span className="truncate text-zinc-300">{hud.sceneName}</span>
             </div>
 
-            <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/80 px-4 py-2.5 backdrop-blur-sm">
-              <div className="flex items-center justify-between text-xs mb-1">
-                <span className="font-semibold uppercase tracking-wider text-zinc-300">
-                  Patada (E / Clic Der)
-                </span>
-                <span
-                  className={`font-mono font-semibold ${
-                    kickRemainingMs <= 0 ? 'text-sky-400' : 'text-zinc-400'
-                  }`}
-                >
-                  {kickRemainingMs <= 0
-                    ? 'LISTA'
-                    : `${(kickRemainingMs / 1000).toFixed(1)}s`}
-                </span>
+            {(hud.objectives.length > 0 || hud.portalUnlocked) && (
+              <div className="rounded-lg border border-zinc-800/75 bg-zinc-950/70 px-3 py-2 backdrop-blur-sm">
+                {hud.objectives.length > 0 && (
+                  <ul className="space-y-1">
+                    {hud.objectives.slice(0, 3).map((obj) => {
+                      const holdPct = Math.round((obj.holdRatio ?? 0) * 100);
+                      return (
+                        <li key={obj.id} className="text-[11px] leading-tight">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className={`font-mono font-bold shrink-0 ${
+                                  obj.completed ? 'text-emerald-400' : 'text-amber-300'
+                                }`}
+                              >
+                                {obj.completed ? '✓' : '·'}
+                              </span>
+                              <span
+                                className={`truncate ${
+                                  obj.completed
+                                    ? 'text-emerald-300/75 line-through'
+                                    : 'text-zinc-200'
+                                }`}
+                              >
+                                {obj.label}
+                              </span>
+                            </span>
+                            <span
+                              className={`font-mono text-[10px] shrink-0 ${
+                                obj.completed
+                                  ? 'text-emerald-400'
+                                  : obj.isBeingHeld
+                                    ? 'text-emerald-300'
+                                    : 'text-amber-300'
+                              }`}
+                            >
+                              {obj.type === 'hold_zone'
+                                ? `${holdPct}%`
+                                : `${obj.progress}/${obj.target}`}
+                            </span>
+                          </div>
+                          {obj.type === 'hold_zone' && !obj.completed && (
+                            <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-zinc-800">
+                              <div
+                                className={`h-full transition-all duration-100 ${
+                                  obj.isBeingHeld ? 'bg-emerald-400' : 'bg-sky-400'
+                                }`}
+                                style={{ width: `${holdPct}%` }}
+                              />
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {hud.portalUnlocked && (
+                  <div className="text-[11px] font-semibold mt-1 text-emerald-400">
+                    {LEVELS[hud.sceneId].trigger.targetScene === null
+                      ? '¡Extracción abierta!'
+                      : '¡Portal abierto! Avancen'}
+                  </div>
+                )}
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-                <div
-                  className={`h-full transition-all duration-75 ${
-                    kickRemainingMs <= 0 ? 'bg-sky-400' : 'bg-zinc-500'
-                  }`}
-                  style={{ width: `${kickReadyPct}%` }}
-                />
-              </div>
-            </div>
+            )}
+          </div>
 
-            <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/80 px-4 py-3 backdrop-blur-sm">
-              <div className="flex items-center justify-between text-xs mb-1.5">
-                <span className="font-semibold uppercase tracking-wider text-zinc-300">
-                  Salud
+          {/* Bottom-left (compact): slim HP + Stamina bars + sleek status row */}
+          <div className="pointer-events-none fixed bottom-4 left-4 z-10 flex flex-col gap-1.5 w-80 max-w-[calc(100vw-2rem)]">
+            <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/75 px-3 py-2 backdrop-blur-sm space-y-1.5">
+              {/* HP bar */}
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[10px] font-bold uppercase text-zinc-400 w-7">
+                  HP
                 </span>
-                <span className="font-mono font-bold text-white">
-                  {hud.hp} / {hud.maxHp}
-                </span>
-              </div>
-              <div className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-800">
-                <div
-                  className={`h-full transition-all duration-150 ${hpColor}`}
-                  style={{ width: `${hpPct}%` }}
-                />
-              </div>
-
-              <div className="mt-2.5">
-                <div className="flex items-center justify-between text-[11px] mb-1">
-                  <span className="font-semibold uppercase tracking-wider text-zinc-400">
-                    Resistencia
-                  </span>
-                  <span
-                    className={`font-mono font-semibold ${
-                      hud.staminaExhausted ? 'text-amber-300' : 'text-sky-300'
-                    }`}
-                  >
-                    {hud.staminaExhausted
-                      ? 'AGOTADA'
-                      : `${Math.round(hud.stamina)} / ${hud.maxStamina}`}
-                  </span>
+                <div className="h-2 flex-1 overflow-hidden rounded-full bg-zinc-800">
+                  <div
+                    className={`h-full transition-all duration-150 ${hpColor}`}
+                    style={{ width: `${hpPct}%` }}
+                  />
                 </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                <span className="font-mono text-[11px] font-bold text-white w-14 text-right">
+                  {hud.hp}/{hud.maxHp}
+                </span>
+              </div>
+
+              {/* Stamina bar */}
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[10px] font-bold uppercase text-zinc-400 w-7">
+                  STA
+                </span>
+                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-800">
                   <div
                     className={`h-full transition-all duration-75 ${
                       hud.staminaExhausted
@@ -659,19 +634,88 @@ export function App() {
                     style={{ width: `${staminaPct}%` }}
                   />
                 </div>
+                <span
+                  className={`font-mono text-[10px] font-semibold w-14 text-right ${
+                    hud.staminaExhausted ? 'text-amber-300' : 'text-sky-300'
+                  }`}
+                >
+                  {hud.staminaExhausted ? 'AGOT.' : `${Math.round(hud.stamina)}`}
+                </span>
               </div>
+
+              {/* Sleek status row */}
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-zinc-800/80 pt-1.5 text-[11px]">
+                <span className="font-mono font-bold text-amber-300">
+                  ₡ {hud.credits}
+                </span>
+
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="font-mono font-semibold text-sky-300">
+                    Nv.{hud.level}
+                  </span>
+                  <span className="h-1 w-10 overflow-hidden rounded-full bg-zinc-800">
+                    <span
+                      className="block h-full bg-sky-400 transition-all duration-150"
+                      style={{ width: `${xpPct}%` }}
+                    />
+                  </span>
+                  {hud.skillPoints > 0 && (
+                    <span className="rounded-full bg-sky-400 px-1.5 font-mono text-[10px] font-bold text-zinc-950 animate-pulse">
+                      +{hud.skillPoints} pt
+                    </span>
+                  )}
+                </span>
+
+                <span className="text-zinc-300">
+                  <span className="font-mono font-semibold text-emerald-400">Q</span>{' '}
+                  Botiquín:{' '}
+                  <span className="font-mono font-bold text-white">
+                    {hud.medkits}/{SHOP_MEDKIT_MAX}
+                  </span>
+                </span>
+              </div>
+
+              {/* Compact active buff / kick pills */}
+              {(hud.damageBoostRemainingMs > 0 ||
+                hud.staminaBoostRemainingMs > 0 ||
+                kickRemainingMs > 0 ||
+                hud.meleeUpgradeLevel > 0) && (
+                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                  {hud.damageBoostRemainingMs > 0 && (
+                    <span className="rounded-full border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-200">
+                      +25% {Math.ceil(hud.damageBoostRemainingMs / 1000)}s
+                    </span>
+                  )}
+                  {hud.staminaBoostRemainingMs > 0 && (
+                    <span className="rounded-full border border-sky-400/50 bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-sky-200">
+                      Adrenalina {Math.ceil(hud.staminaBoostRemainingMs / 1000)}s
+                    </span>
+                  )}
+                  {kickRemainingMs > 0 && (
+                    <span className="rounded-full border border-zinc-700 bg-zinc-900/90 px-2 py-0.5 font-mono text-[10px] font-semibold text-zinc-300">
+                      Patada {(kickRemainingMs / 1000).toFixed(1)}s
+                    </span>
+                  )}
+                  {hud.meleeUpgradeLevel > 0 && (
+                    <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-200">
+                      Melee +{hud.meleeUpgradeLevel * 10}%
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Widget de Arma & Munición + Leyenda compacta de controles (inferior derecha) */}
+          {/* Bottom-right (compact): unlocked weapon slots with Nv. X badge + ammo */}
           {hud.phase === 'playing' && (
-            <div className="pointer-events-none fixed bottom-5 right-5 z-10 flex flex-col items-end gap-2 max-w-sm">
-              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/80 px-3.5 py-2.5 backdrop-blur-sm space-y-1.5 min-w-[220px]">
-                <div className="flex flex-wrap items-center justify-end gap-1.5 text-xs">
+            <div className="pointer-events-none fixed bottom-4 right-4 z-10 flex flex-col items-end gap-1.5 max-w-sm">
+              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/75 px-3 py-2 backdrop-blur-sm space-y-1.5">
+                <div className="flex flex-wrap items-center justify-end gap-1.5 text-[11px]">
                   {WEAPON_SLOTS.filter((slot) =>
                     hud.ownedWeapons.includes(slot.id)
                   ).map((slot) => {
                     const isEquipped = hud.equippedWeapon === slot.id;
+                    const weaponLvl = hud.skills.weaponLevels[slot.id];
                     const activeClass =
                       slot.id === 'melee'
                         ? 'border border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
@@ -679,25 +723,32 @@ export function App() {
                     return (
                       <span
                         key={slot.id}
-                        className={`rounded-md px-2 py-0.5 font-mono font-semibold ${
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono font-semibold ${
                           isEquipped
                             ? activeClass
                             : 'border border-zinc-800 bg-zinc-900/80 text-zinc-400'
                         }`}
                       >
-                        [{slot.key}] {slot.label}
+                        <span>
+                          [{slot.key}] {slot.label}
+                        </span>
+                        {weaponLvl > 1 && (
+                          <span className="rounded bg-zinc-950/70 px-1 text-[9px] text-amber-300">
+                            Nv.{weaponLvl}
+                          </span>
+                        )}
                       </span>
                     );
                   })}
                 </div>
 
                 {isFirearm(hud.equippedWeapon) && (
-                  <div className="flex items-center justify-between text-xs border-t border-zinc-800/80 pt-1.5">
-                    <span className="text-[11px] uppercase tracking-wider text-zinc-400">
+                  <div className="flex items-center justify-between gap-3 text-xs border-t border-zinc-800/80 pt-1">
+                    <span className="text-[10px] uppercase tracking-wider text-zinc-400">
                       Munición
                     </span>
                     {hud.isReloading ? (
-                      <span className="font-mono font-semibold text-amber-300 animate-pulse">
+                      <span className="font-mono text-xs font-semibold text-amber-300 animate-pulse">
                         Recargando...
                       </span>
                     ) : (
@@ -719,8 +770,8 @@ export function App() {
                 )}
               </div>
 
-              {hud.showControlsHelp ? (
-                <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/75 px-3.5 py-2.5 text-[11px] leading-relaxed text-zinc-300 backdrop-blur-sm space-y-1">
+              {hud.showControlsHelp && (
+                <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/85 px-3.5 py-2.5 text-[11px] leading-relaxed text-zinc-300 backdrop-blur-sm space-y-1">
                   <p>
                     <span className="font-mono font-semibold text-white">WASD</span> Mover ·{' '}
                     <span className="font-mono font-semibold text-white">Shift</span> Correr ·{' '}
@@ -741,13 +792,10 @@ export function App() {
                   <p>
                     <span className="font-mono font-semibold text-white">Q</span> Botiquín ·{' '}
                     <span className="font-mono font-semibold text-white">B</span> Tienda ·{' '}
+                    <span className="font-mono font-semibold text-white">K</span> Habilidades ·{' '}
                     <span className="font-mono font-semibold text-white">O</span> Opciones ·{' '}
                     <span className="font-mono font-semibold text-zinc-200">H</span> Ocultar
                   </p>
-                </div>
-              ) : (
-                <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/70 px-2.5 py-1 text-[11px] text-zinc-400 backdrop-blur-sm">
-                  <span className="font-mono font-semibold text-zinc-200">H</span> Mostrar controles
                 </div>
               )}
             </div>
@@ -926,6 +974,7 @@ export function App() {
           {!hud.pointerLocked &&
             hud.phase === 'playing' &&
             !hud.shopOpen &&
+            !hud.skillsOpen &&
             !hud.optionsOpen && (
               <div className="fixed inset-0 z-10 flex items-center justify-center bg-zinc-950/45">
                 <div className="rounded-2xl border border-zinc-700 bg-zinc-900/95 px-6 py-5 text-center shadow-2xl space-y-3 max-w-sm">
@@ -949,6 +998,13 @@ export function App() {
                       className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
                     >
                       Tienda (B)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => controllerRef.current?.setSkillsOpen(true)}
+                      className="rounded-lg border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                    >
+                      Habilidades (K)
                     </button>
                     <button
                       type="button"
@@ -985,11 +1041,31 @@ export function App() {
           medkits={hud.medkits}
           meleeUpgradeLevel={hud.meleeUpgradeLevel}
           ownedWeapons={hud.ownedWeapons}
+          weaponLevels={hud.skills.weaponLevels}
           weaponAmmo={hud.weaponAmmo}
           damageBoostRemainingMs={hud.damageBoostRemainingMs}
           staminaBoostRemainingMs={hud.staminaBoostRemainingMs}
           onBuy={(itemId) => controllerRef.current?.buyShopItem(itemId)}
           onClose={() => controllerRef.current?.setShopOpen(false)}
+        />
+      )}
+
+      {/* Modal de Habilidades y Mejoras */}
+      {hud && hud.skillsOpen && hud.inRoom && hud.phase !== 'victory' && (
+        <SkillsModal
+          level={hud.level}
+          xp={hud.xp}
+          skillPoints={hud.skillPoints}
+          credits={hud.credits}
+          skills={hud.skills}
+          ownedWeapons={hud.ownedWeapons}
+          onUpgradeGlobal={(branch) =>
+            controllerRef.current?.upgradeGlobalSkill(branch)
+          }
+          onUpgradeWeapon={(weaponId) =>
+            controllerRef.current?.upgradeWeapon(weaponId)
+          }
+          onClose={() => controllerRef.current?.setSkillsOpen(false)}
         />
       )}
 

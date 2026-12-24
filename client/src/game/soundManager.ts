@@ -830,6 +830,39 @@ export class SoundManager {
     });
   }
 
+  playLevelUp(): void {
+    this.withAudio((ctx, dest) => {
+      const now = ctx.currentTime;
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((freq, idx) => {
+        const start = now + idx * 0.065;
+        const osc = ctx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, start);
+
+        const overtone = ctx.createOscillator();
+        overtone.type = 'sine';
+        overtone.frequency.setValueAtTime(freq * 2, start);
+
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.24, start);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.34);
+
+        const overGain = ctx.createGain();
+        overGain.gain.setValueAtTime(0.08, start);
+        overGain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+
+        osc.connect(gain).connect(dest);
+        overtone.connect(overGain).connect(dest);
+
+        osc.start(start);
+        osc.stop(start + 0.36);
+        overtone.start(start);
+        overtone.stop(start + 0.26);
+      });
+    });
+  }
+
   dispose(): void {
     if (typeof window !== 'undefined' && this.unlockBound) {
       window.removeEventListener('pointerdown', this.handleUserGesture);

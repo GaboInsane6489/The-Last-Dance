@@ -702,6 +702,7 @@ export class GameEngine {
   private invertY = false;
   private preMovePitch = 0;
   private staminaBoostActive = false;
+  private mobilityLevel = 0;
   private fpsFrames = 0;
   private fpsWindowStart = performance.now();
   private currentEyeHeight = PLAYER_EYE_HEIGHT;
@@ -1066,6 +1067,10 @@ export class GameEngine {
 
   setStaminaBoostActive(active: boolean): void {
     this.staminaBoostActive = active;
+  }
+
+  setMobilityLevel(level: number): void {
+    this.mobilityLevel = Math.max(0, Math.floor(level));
   }
 
   unlockPointer(): void {
@@ -1770,6 +1775,7 @@ export class GameEngine {
           slide: canControl && (this.keys.has('KeyC') || this.keys.has('ControlLeft')),
           yaw,
           staminaBoostActive: this.staminaBoostActive,
+          mobilityLevel: this.mobilityLevel,
         },
         this.currentLevel.blocks,
         dt,

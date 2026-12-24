@@ -13,8 +13,10 @@ import {
   ENEMY_STUN_MS,
   HOLD_ZONE_DECAY_RATE,
   LEVELS,
+  MAX_GLOBAL_SKILL_LEVEL,
   MAX_PLAYER_HP,
   MAX_PLAYERS_PER_ROOM,
+  MAX_WEAPON_LEVEL,
   OBJECTIVE_ITEM_PICKUP_RADIUS,
   PICKUP_HEAL_AMOUNT,
   PICKUP_RADIUS,
@@ -40,9 +42,19 @@ import {
   SHOP_MELEE_UPGRADE_MAX,
   SHOP_MELEE_UPGRADE_STEP,
   SHOP_STAMINA_TONIC_DURATION_MS,
-  WEAPON_STATS,
+  TACTICS_CREDITS_STEP,
+  VITALITY_HP_PER_LEVEL,
+  XP_PER_BRUTE,
+  XP_PER_OBJECTIVE,
+  XP_PER_RUNNER,
+  XP_PER_SCENE_CLEAR,
   createEmptyWeaponAmmo,
+  createInitialSkillState,
   getCoopDifficultyScaling,
+  getEffectiveFirearmStats,
+  getMeleeWeaponBonus,
+  getWeaponUpgradeCost,
+  getXpToNextLevel,
   isFirearm,
   isPointInAABB,
   type AABBBox,
@@ -53,6 +65,7 @@ import {
   type EnemyKind,
   type EnemyState,
   type FirearmId,
+  type GlobalSkillBranch,
   type LevelBonusSummary,
   type LevelBounds,
   type ObjectiveCompletedEvent,
@@ -64,10 +77,12 @@ import {
   type PickupState,
   type PlayerAttackPayload,
   type PlayerDamagedEvent,
+  type PlayerLeveledUpEvent,
   type PlayerMatchStats,
   type PlayerMovedEvent,
   type PlayerRespawnedEvent,
   type PlayerShootPayload,
+  type PlayerSkillState,
   type PlayerState,
   type PlayerTickSync,
   type PlayerTransformPayload,
@@ -81,6 +96,7 @@ import {
   type ShopPurchaseResultEvent,
   type ShotFiredEvent,
   type ShotHitInfo,
+  type SkillUpgradeResultEvent,
   type SupplyCrateState,
   type TeamWipeEvent,
   type Vec3,
@@ -160,6 +176,7 @@ export interface RoomManagerCallbacks {
   onCrateOpened: (roomCode: string, event: CrateOpenedEvent) => void;
   onSceneBonusAwarded: (roomCode: string, summary: LevelBonusSummary) => void;
   onRunCompleted: (roomCode: string, event: RunCompletedEvent) => void;
+  onPlayerLeveledUp: (roomCode: string, event: PlayerLeveledUpEvent) => void;
 }
 
 export interface JoinResult {
@@ -213,11 +230,24 @@ export interface BuyShopItemResult {
   roomState: RoomState | null;
 }
 
+export interface SkillUpgradeResult {
+  roomCode: string;
+  event: SkillUpgradeResultEvent;
+  roomState: RoomState | null;
+}
+
 export interface ShootResult {
   roomCode: string;
   shot: ShotFiredEvent;
   hits: EnemyHitEvent[];
   worldTick: WorldTickEvent;
+}
+
+function cloneSkills(skills: PlayerSkillState): PlayerSkillState {
+  return {
+    global: { ...skills.global },
+    weaponLevels: { ...skills.weaponLevels },
+  };
 }
 
 function cloneWeaponAmmo(ammo: WeaponAmmoState): WeaponAmmoState {
@@ -447,6 +477,11 @@ export class RoomManager {
       yaw: 0,
       pitch: 0,
       hp: MAX_PLAYER_HP,
+      maxHp: MAX_PLAYER_HP,
+      xp: 0,
+      level: 1,
+      skillPoints: 0,
+      skills: createInitialSkillState(),
       isAlive: true,
       isReady: false,
       isHost,
@@ -474,6 +509,7 @@ export class RoomManager {
       player: {
         ...player,
         position: { ...player.position },
+        skills: cloneSkills(player.skills),
         inventory: { ...player.inventory },
         ownedWeapons: [...player.ownedWeapons],
         weaponAmmo: cloneWeaponAmmo(player.weaponAmmo),
@@ -596,7 +632,12 @@ export class RoomManager {
       p.position = { ...spawn };
       p.yaw = 0;
       p.pitch = 0;
+      p.maxHp = MAX_PLAYER_HP;
       p.hp = MAX_PLAYER_HP;
+      p.xp = 0;
+      p.level = 1;
+      p.skillPoints = 0;
+      p.skills = createInitialSkillState();
       p.isAlive = true;
       p.isReady = false;
       p.damageBoostRemainingMs = 0;
@@ -652,7 +693,12 @@ export class RoomManager {
 
     for (const p of room.players.values()) {
       p.isReady = false;
+      p.maxHp = MAX_PLAYER_HP;
       p.hp = MAX_PLAYER_HP;
+      p.xp = 0;
+      p.level = 1;
+      p.skillPoints = 0;
+      p.skills = createInitialSkillState();
       p.isAlive = true;
       p.damageBoostRemainingMs = 0;
       p.staminaBoostRemainingMs = 0;
@@ -708,7 +754,7 @@ export class RoomManager {
     };
 
     // Comprobar recolección de botiquines si al jugador le falta vida
-    if (player.hp < MAX_PLAYER_HP) {
+    if (player.hp < player.maxHp) {
       for (const pickup of room.pickups.values()) {
         if (pickup.consumed) continue;
         const dx = player.position.x - pickup.position.x;
@@ -717,7 +763,7 @@ export class RoomManager {
         if (Math.hypot(dx, dz) <= PICKUP_RADIUS && dy <= 1.8) {
           pickup.consumed = true;
           const prevHp = player.hp;
-          player.hp = Math.min(MAX_PLAYER_HP, player.hp + pickup.healAmount);
+          player.hp = Math.min(player.maxHp, player.hp + pickup.healAmount);
           player.stats.healsUsed += 1;
           this.callbacks.onPickupConsumed(room.roomCode, {
             pickupId: pickup.id,
@@ -767,7 +813,7 @@ export class RoomManager {
         p.position = { ...spawn };
         p.yaw = 0;
         p.pitch = 0;
-        p.hp = MAX_PLAYER_HP;
+        p.hp = p.maxHp;
         p.isAlive = true;
         idx++;
       }
@@ -818,8 +864,11 @@ export class RoomManager {
     const baseDamage = attackType === 'kick' ? PLAYER_KICK_DAMAGE : PLAYER_ATTACK_DAMAGE;
     const isBoosted = now < (room.damageBoostUntilByPlayer.get(player.id) ?? 0);
     const upgradeMult = 1 + player.meleeUpgradeLevel * SHOP_MELEE_UPGRADE_STEP;
+    const meleeBonus = getMeleeWeaponBonus(player.skills.weaponLevels.melee);
     const boostMult = isBoosted ? BOOST_DAMAGE_MULTIPLIER : 1;
-    const attackDamage = Math.round(baseDamage * upgradeMult * boostMult);
+    const attackDamage = Math.round(
+      baseDamage * upgradeMult * meleeBonus.damageMult * boostMult
+    );
     const baseKnockback =
       attackType === 'kick' ? PLAYER_KICK_KNOCKBACK_DIST : ENEMY_KNOCKBACK_DIST;
     const stunDuration = attackType === 'kick' ? PLAYER_KICK_STUN_MS : ENEMY_STUN_MS;
@@ -852,7 +901,7 @@ export class RoomManager {
 
       const knockScale =
         attackType === 'kick' ? stats.kickKnockbackScale : stats.lightKnockbackScale;
-      const pushDist = baseKnockback * knockScale;
+      const pushDist = baseKnockback * knockScale * meleeBonus.knockbackMult;
       const pushDirX = distXZ > 0.01 ? dx / distXZ : forwardX;
       const pushDirZ = distXZ > 0.01 ? dz / distXZ : forwardZ;
       enemy.position.x += pushDirX * pushDist;
@@ -862,8 +911,15 @@ export class RoomManager {
       const killed = enemy.hp <= 0;
       if (killed) {
         player.stats.kills += 1;
-        player.stats.credits +=
-          enemy.kind === 'brute' ? CREDITS_PER_BRUTE : CREDITS_PER_RUNNER;
+        this.awardCredits(
+          player,
+          enemy.kind === 'brute' ? CREDITS_PER_BRUTE : CREDITS_PER_RUNNER
+        );
+        this.grantPlayerXp(
+          room,
+          player,
+          enemy.kind === 'brute' ? XP_PER_BRUTE : XP_PER_RUNNER
+        );
         room.enemies.delete(enemy.id);
       }
 
@@ -928,7 +984,12 @@ export class RoomManager {
       p.position = { ...spawn };
       p.yaw = 0;
       p.pitch = 0;
+      p.maxHp = MAX_PLAYER_HP;
       p.hp = MAX_PLAYER_HP;
+      p.xp = 0;
+      p.level = 1;
+      p.skillPoints = 0;
+      p.skills = createInitialSkillState();
       p.isAlive = true;
       p.isReady = false;
       p.damageBoostRemainingMs = 0;
@@ -1022,7 +1083,10 @@ export class RoomManager {
           roomState: null,
         };
       }
-      const weaponStats = WEAPON_STATS[ammoTargetWeapon];
+      const weaponStats = getEffectiveFirearmStats(
+        ammoTargetWeapon,
+        player.skills.weaponLevels[ammoTargetWeapon]
+      );
       if (player.weaponAmmo[ammoTargetWeapon].reserve >= weaponStats.reserveMax) {
         return {
           roomCode: room.roomCode,
@@ -1098,7 +1162,10 @@ export class RoomManager {
       player.meleeUpgradeLevel += 1;
     } else if (isFirearmItem) {
       this.cancelPlayerReload(room, socketId);
-      const weaponStats = WEAPON_STATS[itemId];
+      const weaponStats = getEffectiveFirearmStats(
+        itemId,
+        player.skills.weaponLevels[itemId]
+      );
       player.ownedWeapons.push(itemId);
       player.weaponAmmo[itemId] = {
         inMag: weaponStats.magSize,
@@ -1106,7 +1173,10 @@ export class RoomManager {
       };
       player.equippedWeapon = itemId;
     } else if (ammoTargetWeapon !== null) {
-      const weaponStats = WEAPON_STATS[ammoTargetWeapon];
+      const weaponStats = getEffectiveFirearmStats(
+        ammoTargetWeapon,
+        player.skills.weaponLevels[ammoTargetWeapon]
+      );
       player.weaponAmmo[ammoTargetWeapon].reserve = Math.min(
         weaponStats.reserveMax,
         player.weaponAmmo[ammoTargetWeapon].reserve + weaponStats.ammoPackAmount
@@ -1133,11 +1203,11 @@ export class RoomManager {
 
     const player = room.players.get(socketId);
     if (!player || !player.isAlive) return null;
-    if (player.inventory.medkits <= 0 || player.hp >= MAX_PLAYER_HP) return null;
+    if (player.inventory.medkits <= 0 || player.hp >= player.maxHp) return null;
 
     const prevHp = player.hp;
     player.inventory.medkits -= 1;
-    player.hp = Math.min(MAX_PLAYER_HP, player.hp + SHOP_MEDKIT_HEAL);
+    player.hp = Math.min(player.maxHp, player.hp + SHOP_MEDKIT_HEAL);
     player.stats.healsUsed += 1;
 
     this.callbacks.onPickupConsumed(room.roomCode, {
@@ -1198,7 +1268,10 @@ export class RoomManager {
     }
 
     const weaponId: FirearmId = player.equippedWeapon;
-    const stats = WEAPON_STATS[weaponId];
+    const stats = getEffectiveFirearmStats(
+      weaponId,
+      player.skills.weaponLevels[weaponId]
+    );
     const ammo = player.weaponAmmo[weaponId];
 
     if (
@@ -1243,7 +1316,14 @@ export class RoomManager {
       }
 
       const currentAmmo = currentPlayer.weaponAmmo[weaponId];
-      const needed = Math.min(stats.magSize - currentAmmo.inMag, currentAmmo.reserve);
+      const currentStats = getEffectiveFirearmStats(
+        weaponId,
+        currentPlayer.skills.weaponLevels[weaponId]
+      );
+      const needed = Math.min(
+        currentStats.magSize - currentAmmo.inMag,
+        currentAmmo.reserve
+      );
       currentAmmo.inMag += needed;
       currentAmmo.reserve -= needed;
       currentPlayer.isReloading = false;
@@ -1281,7 +1361,10 @@ export class RoomManager {
     const weaponId: FirearmId = player.equippedWeapon;
     if (!player.ownedWeapons.includes(weaponId)) return null;
 
-    const stats = WEAPON_STATS[weaponId];
+    const stats = getEffectiveFirearmStats(
+      weaponId,
+      player.skills.weaponLevels[weaponId]
+    );
     const ammo = player.weaponAmmo[weaponId];
 
     if (player.isReloading || ammo.inMag <= 0) {
@@ -1443,8 +1526,15 @@ export class RoomManager {
       const killed = enemy.hp <= 0;
       if (killed) {
         player.stats.kills += 1;
-        player.stats.credits +=
-          enemy.kind === 'brute' ? CREDITS_PER_BRUTE : CREDITS_PER_RUNNER;
+        this.awardCredits(
+          player,
+          enemy.kind === 'brute' ? CREDITS_PER_BRUTE : CREDITS_PER_RUNNER
+        );
+        this.grantPlayerXp(
+          room,
+          player,
+          enemy.kind === 'brute' ? XP_PER_BRUTE : XP_PER_RUNNER
+        );
         room.enemies.delete(enemy.id);
       } else if (weaponId === 'shotgun' && stats.knockbackDist > 0) {
         const pushDist =
@@ -1504,6 +1594,171 @@ export class RoomManager {
       shot,
       hits,
       worldTick,
+    };
+  }
+
+  upgradeGlobalSkill(
+    socketId: string,
+    branch: GlobalSkillBranch
+  ): SkillUpgradeResult | null {
+    const roomCode = this.socketToRoom.get(socketId);
+    if (!roomCode) return null;
+
+    const room = this.rooms.get(roomCode);
+    if (!room || (room.phase !== 'lobby' && room.phase !== 'playing')) return null;
+
+    const player = room.players.get(socketId);
+    if (!player) return null;
+
+    if (branch !== 'vitality' && branch !== 'mobility' && branch !== 'tactics') {
+      return {
+        roomCode: room.roomCode,
+        event: {
+          ok: false,
+          kind: 'global',
+          id: String(branch ?? ''),
+          reason: 'Rama de habilidad no válida',
+        },
+        roomState: null,
+      };
+    }
+
+    if (player.skills.global[branch] >= MAX_GLOBAL_SKILL_LEVEL) {
+      return {
+        roomCode: room.roomCode,
+        event: {
+          ok: false,
+          kind: 'global',
+          id: branch,
+          reason: `Habilidad ya al nivel máximo (${MAX_GLOBAL_SKILL_LEVEL})`,
+        },
+        roomState: null,
+      };
+    }
+
+    if (player.skillPoints < 1) {
+      return {
+        roomCode: room.roomCode,
+        event: {
+          ok: false,
+          kind: 'global',
+          id: branch,
+          reason: 'No tienes puntos de habilidad disponibles',
+        },
+        roomState: null,
+      };
+    }
+
+    player.skillPoints -= 1;
+    player.skills.global[branch] += 1;
+
+    if (branch === 'vitality') {
+      player.maxHp =
+        MAX_PLAYER_HP + player.skills.global.vitality * VITALITY_HP_PER_LEVEL;
+      if (player.isAlive) {
+        player.hp = Math.min(player.maxHp, player.hp + VITALITY_HP_PER_LEVEL);
+      }
+    }
+
+    return {
+      roomCode: room.roomCode,
+      event: {
+        ok: true,
+        kind: 'global',
+        id: branch,
+      },
+      roomState: this.toRoomState(room),
+    };
+  }
+
+  upgradeWeapon(
+    socketId: string,
+    weaponId: WeaponId
+  ): SkillUpgradeResult | null {
+    const roomCode = this.socketToRoom.get(socketId);
+    if (!roomCode) return null;
+
+    const room = this.rooms.get(roomCode);
+    if (!room || (room.phase !== 'lobby' && room.phase !== 'playing')) return null;
+
+    const player = room.players.get(socketId);
+    if (!player) return null;
+
+    if (
+      weaponId !== 'melee' &&
+      weaponId !== 'pistol' &&
+      weaponId !== 'shotgun' &&
+      weaponId !== 'smg'
+    ) {
+      return {
+        roomCode: room.roomCode,
+        event: {
+          ok: false,
+          kind: 'weapon',
+          id: String(weaponId ?? ''),
+          reason: 'Arma no válida',
+        },
+        roomState: null,
+      };
+    }
+
+    if (!player.ownedWeapons.includes(weaponId)) {
+      return {
+        roomCode: room.roomCode,
+        event: {
+          ok: false,
+          kind: 'weapon',
+          id: weaponId,
+          reason: 'Primero compra el arma en la Tienda',
+        },
+        roomState: null,
+      };
+    }
+
+    const currentLevel = player.skills.weaponLevels[weaponId];
+    const cost = getWeaponUpgradeCost(currentLevel);
+    if (currentLevel >= MAX_WEAPON_LEVEL || cost === null) {
+      return {
+        roomCode: room.roomCode,
+        event: {
+          ok: false,
+          kind: 'weapon',
+          id: weaponId,
+          reason: `Arma ya al nivel máximo (${MAX_WEAPON_LEVEL})`,
+        },
+        roomState: null,
+      };
+    }
+
+    if (player.stats.credits < cost) {
+      return {
+        roomCode: room.roomCode,
+        event: {
+          ok: false,
+          kind: 'weapon',
+          id: weaponId,
+          reason: 'Créditos insuficientes',
+        },
+        roomState: null,
+      };
+    }
+
+    player.stats.credits -= cost;
+    player.skills.weaponLevels[weaponId] = currentLevel + 1;
+
+    if (isFirearm(weaponId)) {
+      const magBonus = weaponId === 'smg' ? 6 : 2;
+      player.weaponAmmo[weaponId].inMag += magBonus;
+    }
+
+    return {
+      roomCode: room.roomCode,
+      event: {
+        ok: true,
+        kind: 'weapon',
+        id: weaponId,
+      },
+      roomState: this.toRoomState(room),
     };
   }
 
@@ -1606,6 +1861,34 @@ export class RoomManager {
     });
   }
 
+  private grantPlayerXp(room: RoomInternal, player: PlayerState, amount: number): void {
+    if (amount <= 0) return;
+    player.xp += amount;
+    let leveledUp = false;
+    while (player.xp >= getXpToNextLevel(player.level)) {
+      player.xp -= getXpToNextLevel(player.level);
+      player.level += 1;
+      player.skillPoints += 1;
+      leveledUp = true;
+    }
+    if (leveledUp) {
+      this.callbacks.onPlayerLeveledUp(room.roomCode, {
+        playerId: player.id,
+        level: player.level,
+        skillPoints: player.skillPoints,
+      });
+    }
+  }
+
+  private awardCredits(player: PlayerState, baseAmount: number): number {
+    if (baseAmount <= 0) return 0;
+    const total = Math.round(
+      baseAmount * (1 + player.skills.global.tactics * TACTICS_CREDITS_STEP)
+    );
+    player.stats.credits += total;
+    return total;
+  }
+
   private checkCratePickup(room: RoomInternal, player: PlayerState, now: number): void {
     for (const crate of room.crates.values()) {
       if (crate.opened) continue;
@@ -1615,14 +1898,14 @@ export class RoomManager {
       if (Math.hypot(dx, dz) <= CRATE_OPEN_RADIUS && dy <= 1.8) {
         crate.opened = true;
         player.stats.cratesOpened += 1;
-        player.stats.credits += crate.creditAmount;
+        const awardedCredits = this.awardCredits(player, crate.creditAmount);
 
         let healAmount: number | undefined;
         let boostDurationMs: number | undefined;
 
         if (crate.rewardKind === 'medkit_and_credits') {
           const prevHp = player.hp;
-          player.hp = Math.min(MAX_PLAYER_HP, player.hp + PICKUP_HEAL_AMOUNT);
+          player.hp = Math.min(player.maxHp, player.hp + PICKUP_HEAL_AMOUNT);
           healAmount = player.hp - prevHp;
         } else if (crate.rewardKind === 'bonus_boost') {
           room.damageBoostUntilByPlayer.set(player.id, now + BOOST_DURATION_MS);
@@ -1634,7 +1917,7 @@ export class RoomManager {
           playerId: player.id,
           playerName: player.name,
           rewardKind: crate.rewardKind,
-          creditAmount: crate.creditAmount,
+          creditAmount: awardedCredits,
           ...(healAmount !== undefined ? { healAmount } : {}),
           ...(boostDurationMs !== undefined ? { boostDurationMs } : {}),
           playerHp: player.hp,
@@ -1656,10 +1939,11 @@ export class RoomManager {
       (speedBonus ? BONUS_SPEED_CREDITS : 0) +
       (allCratesBonus ? BONUS_ALL_CRATES_CREDITS : 0);
 
-    if (creditsAwarded > 0) {
-      for (const p of room.players.values()) {
-        p.stats.credits += creditsAwarded;
+    for (const p of room.players.values()) {
+      if (creditsAwarded > 0) {
+        this.awardCredits(p, creditsAwarded);
       }
+      this.grantPlayerXp(room, p, XP_PER_SCENE_CLEAR);
     }
 
     this.callbacks.onSceneBonusAwarded(room.roomCode, {
@@ -1852,7 +2136,8 @@ export class RoomManager {
         obj.completed = true;
         obj.isBeingHeld = false;
         for (const p of room.players.values()) {
-          p.stats.credits += CREDITS_PER_OBJECTIVE;
+          this.awardCredits(p, CREDITS_PER_OBJECTIVE);
+          this.grantPlayerXp(room, p, XP_PER_OBJECTIVE);
         }
         this.callbacks.onObjectiveCompleted(room.roomCode, {
           objectiveId: obj.id,
@@ -1895,7 +2180,7 @@ export class RoomManager {
       p.position = { ...spawn };
       p.yaw = 0;
       p.pitch = 0;
-      p.hp = MAX_PLAYER_HP;
+      p.hp = p.maxHp;
       p.isAlive = true;
       idx++;
     }
@@ -2057,7 +2342,7 @@ export class RoomManager {
       const spawn =
         level.spawnPoints[Math.floor(Math.random() * level.spawnPoints.length)];
 
-      player.hp = MAX_PLAYER_HP;
+      player.hp = player.maxHp;
       player.isAlive = true;
       player.position = { ...spawn };
       player.yaw = 0;
@@ -2077,6 +2362,7 @@ export class RoomManager {
     return Array.from(room.players.values()).map((p) => ({
       ...p,
       position: { ...p.position },
+      skills: cloneSkills(p.skills),
       inventory: { ...p.inventory },
       ownedWeapons: [...p.ownedWeapons],
       weaponAmmo: cloneWeaponAmmo(p.weaponAmmo),
@@ -2096,6 +2382,11 @@ export class RoomManager {
     return Array.from(room.players.values()).map((p) => ({
       id: p.id,
       hp: p.hp,
+      maxHp: p.maxHp,
+      xp: p.xp,
+      level: p.level,
+      skillPoints: p.skillPoints,
+      skills: cloneSkills(p.skills),
       credits: p.stats.credits,
       cratesOpened: p.stats.cratesOpened,
       damageBoostRemainingMs: Math.max(
